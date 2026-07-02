@@ -156,6 +156,22 @@ text-only shippable at every checkpoint, and protect ~1.5 days at the end for vi
 and spend Day 5 polishing the text-only experience. A finished, tasteful text agent beats a
 broken multimodal one.
 
+### Status log
+
+**End of Day 0 (Thu Jul 2)** — done except the live ECS deploy:
+- ✅ Backend skeleton (FastAPI + SQLite): `/api/health`, `/api/hello-qwen`; full memory
+  schema written and applied (9 tables incl. `consolidation_runs`, cursor seeded).
+- ✅ Live `qwen3.7-plus` call verified end-to-end through the backend (DashScope intl).
+- ✅ Frontend scaffold (Vite + React 19 + Tailwind v4 + Recharts) with `/api` dev proxy;
+  Day-0 status page; production build passes and FastAPI serves the built bundle +
+  SPA fallback from one process (verified).
+- ✅ Deploy kit: `deploy/deploy.sh` (local build + rsync) and `deploy/rally.service`
+  (systemd, port 80); README with run/deploy instructions.
+- ✅ Repo public at https://github.com/shakewingo/Rally.
+- ⏳ ECS deploy blocked on Alibaba account verification review (pay-as-you-go, x86,
+  Ubuntu, key pair created). First thing once approved: create instance → one-time prep
+  in `deploy/deploy.sh` header → deploy + smoke test. Rolls into Day 1.
+
 ## 7. Deliverables checklist (Devpost)
 
 - [ ] GitHub repo (public), README with architecture + run instructions
