@@ -1,0 +1,108 @@
+-- Rally memory schema (SQLite).
+--
+-- Design invariants (PLAN.md §9, borrowed from nanobot):
+--   1. `sessions` + `observations` are APPEND-ONLY episodic truth — never mutated by
+--      consolidation or decay. Semantic patterns and scores are derived views that can be
+--      wiped and re-derived from episodes at any time.
+--   2. Consolidation is cursor-based: each run consumes only sessions with
+--      id > meta['consolidation_cursor'], then advances the cursor. O(new data), idempotent.
+--   3. Every consolidation run is logged to `consolidation_runs` — this powers the memory
+--      timeline UI and makes every briefing traceable to the observations behind it.
+
+PRAGMA journal_mode = WAL;
+
+-- ============ Tier 1: episodic (append-only truth) ============
+
+CREATE TABLE IF NOT EXISTS sessions (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at  TEXT NOT NULL DEFAULT (datetime('now')),
+    played_at   TEXT,                          -- when the tennis session happened (user-supplied)
+    source      TEXT NOT NULL DEFAULT 'text',  -- 'text' | 'video' (stretch)
+    raw_note    TEXT NOT NULL,                 -- the user's note, verbatim; never lost
+    media_ref   TEXT,                          -- OSS URL for video (stretch)
+    status      TEXT NOT NULL DEFAULT 'pending', -- 'pending' | 'ingested' | 'failed' (raw kept for retry)
+    error       TEXT
+);
+
+CREATE TABLE IF NOT EXISTS observations (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id    INTEGER NOT NULL REFERENCES sessions(id),
+    stroke        TEXT NOT NULL,               -- forehand | backhand | slice | volley | serve | competition | general
+    situation     TEXT,                        -- e.g. "under pressure", "deep ball", "second serve"
+    outcome       TEXT,                        -- what happened
+    error_pattern TEXT,                        -- recurring mistake, if any
+    confidence    REAL NOT NULL DEFAULT 0.5,   -- extractor's confidence 0..1
+    source_ref    TEXT                         -- pointer into the note/clip this came from
+);
+CREATE INDEX IF NOT EXISTS idx_observations_session ON observations(session_id);
+
+-- ============ Tier 2: semantic (consolidated patterns; derived, mutable) ============
+
+CREATE TABLE IF NOT EXISTS patterns (
+    id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+    statement          TEXT NOT NULL,          -- plain English, shown verbatim in UI
+    dimension          TEXT NOT NULL,          -- forehand | backhand | slice | volley | serve | competition | general
+    strength           REAL NOT NULL DEFAULT 0.5,  -- decays unless reinforced
+    reinforced_count   INTEGER NOT NULL DEFAULT 1,
+    created_at         TEXT NOT NULL DEFAULT (datetime('now')),
+    last_reinforced_at TEXT NOT NULL DEFAULT (datetime('now')),
+    status             TEXT NOT NULL DEFAULT 'active'  -- 'active' | 'faded' (below strength floor)
+);
+
+-- ============ Tier 3: derived state (recomputable) ============
+
+CREATE TABLE IF NOT EXISTS dimension_scores (
+    dimension  TEXT PRIMARY KEY,               -- forehand | backhand | slice | volley | serve | competition
+    score      REAL NOT NULL DEFAULT 50,       -- 0..100, EWMA-updated per session
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS score_history (                -- feeds the trend charts
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id INTEGER NOT NULL REFERENCES sessions(id),
+    dimension  TEXT NOT NULL,
+    score      REAL NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- ============ Retrieval ============
+
+CREATE TABLE IF NOT EXISTS embeddings (
+    id      INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind    TEXT NOT NULL,                     -- 'session' | 'pattern'
+    ref_id  INTEGER NOT NULL,                  -- sessions.id or patterns.id
+    dim     INTEGER NOT NULL,
+    vector  BLOB NOT NULL,                     -- float32 array; cosine search in-process
+    UNIQUE (kind, ref_id)
+);
+
+-- ============ Output ============
+
+CREATE TABLE IF NOT EXISTS briefings (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at   TEXT NOT NULL DEFAULT (datetime('now')),
+    content      TEXT NOT NULL,
+    context_json TEXT NOT NULL DEFAULT '{}'   -- pattern/session ids used → traceability
+);
+
+-- ============ Memory-loop bookkeeping (nanobot-style) ============
+
+CREATE TABLE IF NOT EXISTS consolidation_runs (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    started_at   TEXT NOT NULL DEFAULT (datetime('now')),
+    cursor_start INTEGER NOT NULL,             -- sessions.id range consumed: (cursor_start, cursor_end]
+    cursor_end   INTEGER NOT NULL,
+    ops_json     TEXT NOT NULL DEFAULT '{}',   -- {new_pattern:[], strengthen:[], decay:[]} as applied
+    status       TEXT NOT NULL DEFAULT 'ok',   -- 'ok' | 'failed'
+    error        TEXT
+);
+
+CREATE TABLE IF NOT EXISTS meta (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+INSERT OR IGNORE INTO meta (key, value) VALUES ('consolidation_cursor', '0');
+
+-- Seed the six fixed dimensions so the dashboard renders from day one.
+INSERT OR IGNORE INTO dimension_scores (dimension) VALUES
+    ('forehand'), ('backhand'), ('slice'), ('volley'), ('serve'), ('competition');

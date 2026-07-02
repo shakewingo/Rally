@@ -1,0 +1,14 @@
+[project]
+name = "rally-backend"
+version = "0.1.0"
+description = "Rally — AI tennis memory coach (backend)"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+    "openai>=1.40",
+    "numpy>=2.0",
+]
+
+[tool.uv]
+package = false
