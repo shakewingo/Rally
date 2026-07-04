@@ -18,8 +18,19 @@ def client() -> OpenAI:
     return OpenAI(api_key=config.QWEN_API_KEY, base_url=config.QWEN_BASE_URL)
 
 
-def chat(prompt: str, *, system: str | None = None, model: str | None = None) -> str:
-    """Single-turn chat completion; returns the text content."""
+def chat(
+    prompt: str,
+    *,
+    system: str | None = None,
+    model: str | None = None,
+    thinking: bool = False,
+) -> str:
+    """Single-turn chat completion; returns the text content.
+
+    Thinking mode is OFF by default: Qwen3 models otherwise burn ~1-2k hidden
+    reasoning tokens per call (~35s and ~75x the output cost for short replies).
+    Pass thinking=True only where reasoning quality is worth that.
+    """
     messages = []
     if system:
         messages.append({"role": "system", "content": system})
@@ -27,6 +38,7 @@ def chat(prompt: str, *, system: str | None = None, model: str | None = None) ->
     completion = client().chat.completions.create(
         model=model or config.QWEN_CHAT_MODEL,
         messages=messages,
+        extra_body={"enable_thinking": thinking},
     )
     return completion.choices[0].message.content
 
