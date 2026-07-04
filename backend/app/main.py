@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, field_validator
 
-from . import config, db, qwen, sessions
+from . import config, consolidate, db, memory, qwen, sessions
 
 
 @asynccontextmanager
@@ -71,6 +71,24 @@ def create_session(body: SessionIn, conn: sqlite3.Connection = Depends(db.get_db
 @app.get("/api/sessions")
 def list_sessions(conn: sqlite3.Connection = Depends(db.get_db)):
     return sessions.list_sessions(conn)
+
+
+@app.post("/api/consolidate")
+def consolidate_endpoint(conn: sqlite3.Connection = Depends(db.get_db)):
+    """Consolidate sessions past the cursor into patterns + scores; returns the diff."""
+    return consolidate.run_consolidation(conn)
+
+
+@app.get("/api/patterns")
+def get_patterns(include_faded: bool = False, conn: sqlite3.Connection = Depends(db.get_db)):
+    """Scouting Report: active + resolved patterns (faded hidden unless include_faded)."""
+    return memory.list_patterns(conn, include_faded=include_faded)
+
+
+@app.get("/api/scores")
+def get_scores(conn: sqlite3.Connection = Depends(db.get_db)):
+    """Dashboard: six dimension scores + overall + current focus."""
+    return memory.get_scores(conn)
 
 
 # ---- Static frontend (production) -------------------------------------------------
