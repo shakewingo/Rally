@@ -24,12 +24,24 @@ interface Session {
   observations: Observation[]
 }
 
+function formatDiff(d: Record<string, number>): string {
+  const parts: string[] = []
+  if (d.new) parts.push(`${d.new} new`)
+  if (d.reinforced) parts.push(`${d.reinforced} reinforced`)
+  if (d.faded) parts.push(`${d.faded} fading`)
+  if (d.resolved) parts.push(`✓ ${d.resolved} improved`)
+  return parts.length
+    ? `Rally updated its notes: ${parts.join(' · ')}`
+    : 'Rally updated its notes: no new patterns yet'
+}
+
 export default function App() {
   const [sessionsList, setSessionsList] = useState<Session[]>([])
   const [note, setNote] = useState('')
   const [playedAt, setPlayedAt] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [banner, setBanner] = useState<string | null>(null)
 
   const refresh = () =>
     fetch('/api/sessions')
@@ -55,6 +67,8 @@ export default function App() {
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
       setNote('')
       setPlayedAt('')
+      const cons = await fetch('/api/consolidate', { method: 'POST' })
+      if (cons.ok) setBanner(formatDiff((await cons.json()).diff))
       await refresh()
     } catch (e) {
       setError(String(e))
@@ -99,6 +113,12 @@ export default function App() {
           </div>
           {error && <p className="text-sm text-red-600 font-mono">{error}</p>}
         </form>
+
+        {banner && (
+          <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2 text-sm text-emerald-800">
+            {banner}
+          </div>
+        )}
 
         <section className="space-y-4">
           <h2 className="text-sm font-medium uppercase tracking-wide text-stone-400">
