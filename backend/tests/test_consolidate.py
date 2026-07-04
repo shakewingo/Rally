@@ -161,3 +161,64 @@ def test_list_patterns_hides_faded_by_default(conn):
     assert {p["statement"] for p in with_faded} == {"a", "f", "r"}
     resolved = next(p for p in default if p["statement"] == "r")
     assert resolved["seen"] == 2  # len(evidence)
+
+
+# ---- consolidate.parse_ops ----
+
+import json as _json  # noqa: E402
+
+from app import consolidate  # noqa: E402
+
+
+def test_parse_ops_valid():
+    raw = _json.dumps({
+        "new_patterns": [{"statement": "s", "dimension": "backhand"}],
+        "strengthen": [3], "resolve": [], "session_ratings": {"backhand": 40},
+    })
+    ops = consolidate.parse_ops(raw, {3})
+    assert ops["new_patterns"] == [{"statement": "s", "dimension": "backhand"}]
+    assert ops["strengthen"] == [3]
+    assert ops["session_ratings"] == {"backhand": 40.0}
+
+
+def test_parse_ops_strips_fences():
+    raw = "```json\n{\"new_patterns\":[],\"strengthen\":[],\"resolve\":[],\"session_ratings\":{}}\n```"
+    assert consolidate.parse_ops(raw, set()) == {
+        "new_patterns": [], "strengthen": [], "resolve": [], "session_ratings": {}}
+
+
+def test_parse_ops_missing_keys_default_empty():
+    assert consolidate.parse_ops("{}", set()) == {
+        "new_patterns": [], "strengthen": [], "resolve": [], "session_ratings": {}}
+
+
+def test_parse_ops_drops_unknown_ids():
+    raw = _json.dumps({"strengthen": [3, 9], "resolve": [{"pattern_id": 5, "evidence": "e"}]})
+    ops = consolidate.parse_ops(raw, {3})
+    assert ops["strengthen"] == [3]
+    assert ops["resolve"] == []
+
+
+def test_parse_ops_unknown_dimension_becomes_general():
+    raw = _json.dumps({"new_patterns": [{"statement": "s", "dimension": "dropshot"}]})
+    assert consolidate.parse_ops(raw, set())["new_patterns"][0]["dimension"] == "general"
+
+
+def test_parse_ops_drops_blank_statement():
+    raw = _json.dumps({"new_patterns": [{"statement": "  ", "dimension": "serve"}]})
+    assert consolidate.parse_ops(raw, set())["new_patterns"] == []
+
+
+def test_parse_ops_ratings_drop_general_and_clamp():
+    raw = _json.dumps({"session_ratings": {"backhand": 150, "general": 50, "serve": -5}})
+    assert consolidate.parse_ops(raw, set())["session_ratings"] == {"backhand": 100.0, "serve": 0.0}
+
+
+def test_parse_ops_garbage_raises():
+    with pytest.raises(consolidate.ConsolidationError):
+        consolidate.parse_ops("hello not json", set())
+
+
+def test_parse_ops_non_dict_raises():
+    with pytest.raises(consolidate.ConsolidationError):
+        consolidate.parse_ops("[1,2,3]", set())
