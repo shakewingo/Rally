@@ -67,7 +67,13 @@ through the live ingestion API:
 cd backend
 uv run python scripts/seed.py --limit 5          # cheap test against localhost:8000
 uv run python scripts/seed.py                    # full corpus (67 Qwen calls)
+uv run python scripts/seed.py --lessons 15,31,44,55,70,88 --consolidate   # curated demo, evolving memory
+uv run python scripts/seed.py --consolidate      # full corpus through the memory loop
 ```
+
+`--consolidate` runs `POST /api/consolidate` after each session, so memory evolves
+incrementally (one `consolidation_runs` row per session); `--lessons` replays only the
+listed lesson numbers, for a tight demo arc.
 
 ## Deploy (Alibaba Cloud ECS)
 
@@ -84,7 +90,19 @@ Config comes from `/opt/rally/backend/.env` (see [backend/.env.example](backend/
 
 Consolidation follows the cursor + append-only-truth + derived-views pattern used by
 production agent frameworks: episodic sessions are immutable, a cursor-based consolidation
-job reads only new observations and emits strict JSON ops (`strengthen / decay / new_pattern`)
-that code applies mechanically, and every run is logged to `consolidation_runs` — so decay is
-mechanical, memory is replayable, and every briefing is traceable to the observations that
-produced it.
+job reads only new observations and emits strict JSON ops
+(`new_patterns / strengthen / resolve / session_ratings`) that code applies mechanically, and
+every run is logged to `consolidation_runs` — so decay is mechanical, memory is replayable, and
+every briefing is traceable to the observations that produced it.
+
+### Memory core (Day 2)
+
+After a session is logged, `POST /api/consolidate` runs the reflection step: a single Qwen call
+proposes ops against the current patterns; [backend/app/memory.py](backend/app/memory.py) applies
+the strength math deterministically (decay `×0.85`, strengthen `+=0.3×(1−s)`, fade floor `0.25`,
+new `0.5`) and updates EWMA dimension scores (`0.35×rating + 0.65×score`). It is cursor-based
+(reads only sessions past `meta.consolidation_cursor`), idempotent, and failure-safe (a bad model
+reply is logged and skipped, never corrupting memory). Read it back via `GET /api/patterns` (the
+Scouting Report — active + resolved, faded hidden unless `?include_faded=1`) and `GET /api/scores`
+(dimension scores + overall + current focus). The consolidation constants live in one tunable
+block in [backend/app/config.py](backend/app/config.py).

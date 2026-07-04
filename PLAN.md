@@ -267,6 +267,26 @@ broken multimodal one.
   connections cross FastAPI threadpool threads → intermittent 500s; now
   `check_same_thread=False` (connection still request-scoped, used sequentially).
 
+**Sat Jul 4 — Day 2 (memory core) done:**
+- ✅ `consolidate.run_consolidation`: cursor-based (reads only `sessions.id > cursor`,
+  advances after); one `qwen3.7-plus` call proposes strict ops
+  (`new_patterns/strengthen/resolve/session_ratings`), code applies all math.
+- ✅ `memory.apply_ops` (pure, no LLM): strength 0.5 new · `+=0.3×(1−s)` strengthen ·
+  `×0.85` decay on untouched actives · `<0.25` → faded · resolve → resolved · EWMA
+  `0.35×rating+0.65×score` scores + history. Order guarantees new/strengthened
+  patterns never decay the same run.
+- ✅ Failure-safe: parse/LLM error logs `consolidation_runs status='failed'`, leaves
+  cursor + patterns + scores untouched (retryable) — the nanobot raw-fallback discipline.
+- ✅ `POST /api/consolidate` (returns the diff), `GET /api/patterns` (faded hidden),
+  `GET /api/scores` (six dims + overall + focus); journal shows a "Rally updated its
+  notes: N new · N reinforced · N fading" banner after each log.
+- ✅ Seed replay gained `--lessons` (curated subset) + `--consolidate` (per-session)
+  so a demo corpus evolves memory incrementally, one `consolidation_runs` row per session.
+- ✅ TDD: pattern-math + parse-ops unit tests (real SQLite, no mocks) incl. the PLAN
+  demo numbers (never-reinforced → faded in ~5 runs; 3× → 0.83; EWMA 40 → 46.5); API
+  tests faking `qwen.chat` (happy/no-op/failure/strengthen/faded) + one `-m live` e2e.
+  Fast suite: 46 passing (was 16).
+
 ## 7. Deliverables checklist (Devpost official rules, verified Jul 3)
 
 **Deadline: Jul 9, 2026, 2:00pm PDT.** Judging Jul 10–31; winners ~Aug 7. MemoryAgent prize:
