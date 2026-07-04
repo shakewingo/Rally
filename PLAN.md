@@ -4,7 +4,8 @@
 > tennis game across sessions and gets sharper every time you play.
 
 **Hackathon:** Qwen Cloud Global AI Hackathon · **Track:** MemoryAgent · **Team:** solo
-**Build ends:** Jul 8, 2026 · **Submit:** Jul 9, 2026 · **Today:** Jul 2, 2026
+**Build ends:** Jul 8, 2026 · **Submit:** Jul 9, 2026 · **Today:** Jul 2, 2026 · 
+**Official website:** https://www.qwencloud.com/challenge/hackathon
 
 ---
 
@@ -30,6 +31,15 @@ entered by hand. The dashboard is a window into memory state, not a separate fea
 | Technical depth & engineering | 30% | Clean ingestion→memory→retrieval→briefing pipeline; role-aware data model; modality-decoupled seam |
 | Problem value & impact | 25% | Authentic pain (nobody remembers your game); B2B2C path — solo players *and* coaches tracking students |
 | Presentation & documentation | 15% | Tasteful dashboard + this architecture doc + seeded multi-session demo |
+
+**Track fit — the official MemoryAgent brief names three focus areas; Rally answers each with a
+concrete mechanism (use this language in the deck):**
+
+| Official focus area | Rally mechanism |
+|---|---|
+| "Efficient memory storage and retrieval" | Cursor-based consolidation (each run reads only new observations, O(new data)) + embedding recall over episodes and patterns |
+| "Timely forgetting of outdated information" | Mechanical strength decay (×0.85 per unreinforced run) with a fade floor, plus a `resolved` lifecycle for fixed weaknesses |
+| "Recalling critical memories within limited context windows" | Briefing context is assembled, not dumped: strength-ranked patterns + score deltas + top-K similar episodes, ~2k tokens regardless of history length |
 
 ## 3. Scope
 
@@ -107,18 +117,70 @@ flowchart TB
 knows the modality. Ship `TextIngestor` first; add video by writing one class, changing
 nothing else.
 
-### Data shapes
+### 4.1 Memory mechanics — precise spec
 
-- `Observation` = `{ stroke, situation, outcome, error_pattern, confidence, source_ref }`
-  — the normalized unit every ingestor emits.
-- **Episodic** = append-only raw session entries (the note/clip + its observations).
-- **Semantic** = consolidated player patterns ("backhand slice floats long under pressure"),
-  each with a strength that **decays** unless reinforced by new episodes.
-- **Derived state** = per-dimension score (forehand, backhand, slice, volley, serve,
-  competition) via a rolling/EWMA update, plus an overall score and the current focus.
+`Observation` = `{ stroke, situation, outcome, error_pattern, confidence (0–1), source_ref }`
+— the normalized unit every ingestor emits. `source_ref` convention: **text** → short verbatim
+quote from the note; **video** → timecode range (`"00:42–00:55"`). Each session row records
+`source` (`text` | `video`), `media_ref` (OSS URL for clips), and `ingest_model` — so any
+episode can be re-analyzed later by a stronger multimodal model and all downstream memory
+re-derived, with zero schema change (append-only truth makes re-ingestion a pure re-derive).
 
-The consolidation + decay loop is the mechanic the MemoryAgent track asks for: the agent
-becomes *more accurate across sessions* as patterns strengthen and noise fades.
+**Tier 1 — Episodic (append-only truth).** One row per logged session: the verbatim note /
+clip ref plus its extracted observations. Never mutated by anything downstream.
+
+> *"Played 2h with Alex. Backhand slice kept sailing long whenever he pushed me deep. Serve
+> felt great — maybe 6 aces."* →
+> `{stroke: backhand, situation: "pushed deep", outcome: "slice sails long", error_pattern: "slice floats long under depth pressure", confidence: 0.8, source_ref: "slice kept sailing long…"}` ·
+> `{stroke: serve, outcome: "strong day, ~6 aces", confidence: 0.9, …}`
+
+**Tier 2 — Semantic patterns (consolidated, mutable, derived).** Plain-English statements
+about the *player*, not about one session — e.g. *"Backhand slice floats long when stretched
+deep — seen 4×, last Jul 5."* Each has `strength`, `reinforced_count`, `evidence` (session
+ids), and `status ∈ {active, faded, resolved}`. **All strength math is code; the LLM only
+proposes ops.**
+
+Consolidation runs once per ingested session (cursor-based, §9.1):
+
+- **Input:** observations newer than the cursor + all current patterns `(id, statement, strength, status)`.
+- **LLM output (strict JSON):**
+  `{ new_patterns: [{statement, dimension}], strengthen: [pattern_id], resolve: [{pattern_id, evidence}], session_ratings: {dimension: 0–100} }`
+- **Code applies, mechanically:**
+  - `new_pattern` → strength **0.5**, status `active`
+  - `strengthen` → `strength += 0.3 × (1 − strength)`; `reinforced_count += 1`; reactivates a `faded` pattern
+  - every `active` pattern **not** strengthened this run → `strength ×= 0.85`
+  - `strength < 0.25` → status `faded` (hidden from briefing + main UI, kept in DB forever)
+  - `resolve` → status `resolved` — a weakness the player fixed; surfaces as a win, not a deletion
+
+Numbers worth saying out loud in the demo: a never-reinforced pattern fades after **~5
+sessions** (0.5 → 0.43 → 0.36 → 0.31 → 0.26 → faded); three reinforcements lift 0.5 → **0.83**.
+The three constants (decay 0.85, boost 0.3, floor 0.25) live in one config block.
+
+**Tier 3 — Derived state (pure computation, no LLM).** For each dimension rated in this
+session's `session_ratings`: `score ← 0.35 × rating + 0.65 × score` (EWMA, start 50), appended
+to `score_history` for trend charts. Overall = mean of the six dimensions. **Current focus** =
+lowest-scoring dimension that has an active pattern with strength ≥ 0.6 (deterministic rule).
+
+**Briefing context budget** — the answer to the track's "recall critical memories within
+limited context windows": the briefing prompt is *assembled, not dumped* — top 8 active
+patterns by strength · all six scores with last deltas · last 2 session summaries · top 3
+episodic snippets by cosine similarity (query = current-focus statement). ~2k tokens total no
+matter how long the history grows.
+
+### 4.2 How the three tiers appear in the UI
+
+Users never see the words "episodic / semantic / derived" — those are architecture terms for
+the README and judges. The product metaphor: **journal → scouting report → report card.**
+
+| Tier | Internal | UI name | UI form |
+|---|---|---|---|
+| Episodic | `sessions` + `observations` | **Journal** | Timeline cards: your note verbatim + "what Rally noticed" chips underneath |
+| Semantic | `patterns` | **Scouting Report** (subtitle: "what Rally knows about your game") | Plain-English cards; strength rendered as a confidence bar + "seen 4×, last Jul 5"; fading cards grey out with a "fading" tag; `resolved` cards get a ✓ "improved" badge |
+| Derived | `dimension_scores`, focus, streak | **Dashboard** (top of screen) | Radar chart, overall score, streak, current focus — plain numbers, no memory jargon |
+
+After each logged session, show a one-line diff banner sourced from `consolidation_runs`:
+*"Rally updated its notes: 2 new · 1 reinforced · 1 fading."* That single element makes the
+memory loop visible to judges without explaining any theory — memory *evolution* is the demo.
 
 ## 5. Tech stack
 
@@ -150,7 +212,7 @@ text-only shippable at every checkpoint, and protect ~1.5 days at the end for vi
 | 4 | Mon Jul 6 | **Dashboard** — streak, dimension radar, overall score, memory timeline, briefing view; make it tasteful | One polished screen worth demoing |
 | 5 | Tue Jul 7 | **Video ingestion (stretch / cut-line)** — `VideoIngestor` via Qwen-VL → same schema, OSS upload. If behind, cut here; text-only still complete | Clip → observations, OR clean cut decision |
 | 6 | Wed Jul 8 | **Polish & freeze** — seed 8–10 realistic sessions so memory looks mature, bug-fix, final deploy, trainer read-only view if time | Code freeze on Alibaba, demo data seeded |
-| 7 | Thu Jul 9 | **Submit** — record ≤5-min demo, build PPT, write project description + finalize docs, submit on Devpost | Devpost submission complete |
+| 7 | Thu Jul 9 | **Submit** — record **<3-min** demo (script the session-1-vs-session-8 arc tightly), export architecture diagram, write project description, capture deployment-proof recording, submit on Devpost **before 2:00pm PDT** | Devpost submission complete |
 
 **Hard cut-line:** if Day 4 ends and the dashboard/briefing aren't solid, drop video entirely
 and spend Day 5 polishing the text-only experience. A finished, tasteful text agent beats a
@@ -172,14 +234,32 @@ broken multimodal one.
   Ubuntu, key pair created). First thing once approved: create instance → one-time prep
   in `deploy/deploy.sh` header → deploy + smoke test. Rolls into Day 1.
 
-## 7. Deliverables checklist (Devpost)
+**Sat Jul 4 — ECS deploy live; Day 0 fully closed:**
+- ✅ Alibaba verification passed; pay-as-you-go x86 Ubuntu instance up, login `ecs-user`.
+- ✅ Deploy kit reworked for `ecs-user` + key auth: one-time prep factored into
+  `deploy/prep.sh` (uv, `/opt/rally`, `.env` with the DashScope key, systemd unit);
+  `deploy/deploy.sh` takes `ECS_SSH_KEY`, uses `sudo systemctl`.
+- ✅ Deployed and verified from the public internet at **http://8.149.134.170** —
+  `/` serves the SPA, `/api/health` shows the schema, `/api/hello-qwen` returns a live
+  `qwen3.7-plus` reply generated on the instance. Port 80 open in the security group.
+- Ops note: keep the instance running through judging (Jul 10–31); VPN TUN users need a
+  `DIRECT` split-tunnel rule for `8.149.134.170/32` to reach it with the VPN on.
 
-- [ ] GitHub repo (public), README with architecture + run instructions
-- [ ] Demo video, ≤5 min (script the session-1-vs-session-8 arc)
-- [ ] Presentation PPT
-- [ ] Project description
-- [ ] Deployed on Alibaba Cloud, reachable during judging
-- [ ] Uses Qwen Cloud API (documented which models, where)
+## 7. Deliverables checklist (Devpost official rules, verified Jul 3)
+
+**Deadline: Jul 9, 2026, 2:00pm PDT.** Judging Jul 10–31; winners ~Aug 7. MemoryAgent prize:
+$7,000 cash + $3,000 credits (+ top-10 honorable mentions $500/$500, top-10 blog posts $500/$500).
+
+- [ ] GitHub repo, public, **with an open-source LICENSE file** (hard requirement)
+- [ ] **Proof of Alibaba Cloud backend deployment**: link to a code file showing Alibaba
+      Cloud services/API usage **+ a screen recording** demonstrating it running there
+- [ ] **Architecture diagram** showing how components connect (the §4 mermaid, exported)
+- [ ] Demo video **< 3 minutes** (not 5!), public on YouTube/Vimeo/Youku, showing the
+      functional project — script the session-1-vs-session-8 arc to fit
+- [ ] Text description of features & functionality + track identification (Track 1: MemoryAgent)
+- [ ] Uses Qwen models on Qwen Cloud (README documents which models, where)
+- [ ] *Optional but cheap:* blog/social post on the build journey — separate $500 prize pool,
+      stackable with the grand prize
 
 ## 8. Risks & mitigations
 
@@ -191,6 +271,9 @@ broken multimodal one.
   unchanged history.
 - **Solo bandwidth** → every checkpoint leaves a shippable text-only build; scope shrinks
   gracefully, never breaks.
+- **3-minute video ceiling** (rules say <3 min, not 5) → the demo can carry only one story:
+  session-1 briefing vs session-8 briefing, with the "Rally updated its notes" banner as the
+  visible memory loop. Everything else is a screenshot in the description, not video time.
 
 ## 9. Technique notes — patterns borrowed from nanobot
 

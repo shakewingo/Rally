@@ -1,13 +1,11 @@
-# systemd unit for Rally on ECS (Ubuntu). Install:
-#   sudo cp deploy/rally.service /etc/systemd/system/rally.service
-#   sudo systemctl daemon-reload && sudo systemctl enable --now rally
+# systemd unit for Rally on ECS (Ubuntu). Installed by deploy/prep.sh.
 [Unit]
 Description=Rally — AI tennis memory coach (FastAPI + built frontend)
 After=network.target
 
 [Service]
 Type=simple
-User=rally
+User=ecs-user
 WorkingDirectory=/opt/rally/backend
 # QWENCLOUD_API_KEY etc. live here — never in the repo
 EnvironmentFile=/opt/rally/backend/.env

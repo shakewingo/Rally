@@ -20,6 +20,8 @@ CREATE TABLE IF NOT EXISTS sessions (
     source      TEXT NOT NULL DEFAULT 'text',  -- 'text' | 'video' (stretch)
     raw_note    TEXT NOT NULL,                 -- the user's note, verbatim; never lost
     media_ref   TEXT,                          -- OSS URL for video (stretch)
+    ingest_model TEXT,                         -- model that produced this session's observations;
+                                               -- enables future re-ingestion with a stronger model
     status      TEXT NOT NULL DEFAULT 'pending', -- 'pending' | 'ingested' | 'failed' (raw kept for retry)
     error       TEXT
 );
@@ -44,9 +46,10 @@ CREATE TABLE IF NOT EXISTS patterns (
     dimension          TEXT NOT NULL,          -- forehand | backhand | slice | volley | serve | competition | general
     strength           REAL NOT NULL DEFAULT 0.5,  -- decays unless reinforced
     reinforced_count   INTEGER NOT NULL DEFAULT 1,
+    evidence_json      TEXT NOT NULL DEFAULT '[]', -- sessions.id list supporting this pattern ("seen 4x" UI)
     created_at         TEXT NOT NULL DEFAULT (datetime('now')),
     last_reinforced_at TEXT NOT NULL DEFAULT (datetime('now')),
-    status             TEXT NOT NULL DEFAULT 'active'  -- 'active' | 'faded' (below strength floor)
+    status             TEXT NOT NULL DEFAULT 'active'  -- 'active' | 'faded' (below floor) | 'resolved' (weakness fixed)
 );
 
 -- ============ Tier 3: derived state (recomputable) ============
