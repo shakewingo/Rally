@@ -46,13 +46,35 @@ cd ../backend && uv run uvicorn app.main:app --port 8000
 
 Smoke test: `GET /api/health` (DB + schema), `GET /api/hello-qwen` (live model call).
 
-## Deploy (Alibaba Cloud ECS)
-
-One-time server prep is documented in [deploy/deploy.sh](deploy/deploy.sh); after that every
-deploy is:
+## Tests
 
 ```bash
-ECS_HOST=root@<instance-ip> ./deploy/deploy.sh
+cd backend
+uv run pytest                          # fast suite — LLM faked, no key needed
+uv run pytest -m live -o addopts=""    # + live Qwen integration tests
+```
+
+See [backend/tests/README.md](backend/tests/README.md) for what's covered and the
+conventions (TDD, mock only at the model boundary, `live` marker).
+
+## Seed data
+
+`data/seed_sessions.jsonl` holds 67 real coaching notes (cleaned by
+[data/build_seed.py](data/build_seed.py), dates mocked to ~2 lessons/week). Replay them
+through the live ingestion API:
+
+```bash
+cd backend
+uv run python scripts/seed.py --limit 5          # cheap test against localhost:8000
+uv run python scripts/seed.py                    # full corpus (67 Qwen calls)
+```
+
+## Deploy (Alibaba Cloud ECS)
+
+One-time server prep: `deploy/prep.sh`; after that every deploy is:
+
+```bash
+ECS_HOST=ecs-user@<instance-ip> ECS_SSH_KEY=~/.ssh/key.pem ./deploy/deploy.sh
 ```
 
 The frontend is built locally and rsynced, so the server needs only `uv` — no node.

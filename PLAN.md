@@ -256,9 +256,6 @@ broken multimodal one.
   end-to-end verification with live Qwen: realistic note → 4 grounded observations
   (slice/serve/competition/forehand, verbatim source_refs), non-tennis note → 0 obs,
   edge probes (empty/malformed/missing/wrong-method) all clean.
-- ✅ Slow-call root cause fixed: qwen3.7-plus thinking mode burned ~1.7k hidden reasoning
-  tokens/call (~35s); `qwen.chat()` now defaults `enable_thinking: false` → ~1.5s, ~75×
-  cheaper. `thinking=True` opt-in kept for reasoning-heavy calls later.
 - ✅ Real seed corpus: 67 actual coaching notes (lessons 15–94, Chinese) cleaned from
   `data/demo.text` → `data/seed_sessions.jsonl`, mocked ~2-lessons/week cadence ending
   Jul 1 (`data/build_seed.py`); `backend/scripts/seed.py` replays them through the live
