@@ -10,8 +10,9 @@ from contextlib import asynccontextmanager
 from fastapi import Depends, FastAPI
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, field_validator
 
-from . import config, db, qwen
+from . import config, db, qwen, sessions
 
 
 @asynccontextmanager
@@ -46,6 +47,30 @@ def hello_qwen():
         model=config.QWEN_CHAT_MODEL,
     )
     return {"model": config.QWEN_CHAT_MODEL, "reply": reply}
+
+
+class SessionIn(BaseModel):
+    note: str
+    played_at: str | None = None
+
+    @field_validator("note")
+    @classmethod
+    def note_not_blank(cls, v: str) -> str:
+        if not v.strip():
+            raise ValueError("note must not be empty")
+        return v
+
+
+@app.post("/api/sessions", status_code=201)
+def create_session(body: SessionIn, conn: sqlite3.Connection = Depends(db.get_db)):
+    """Log a session note; extraction failure still stores the raw note (201)."""
+    session_id = sessions.log_session(conn, body.note, body.played_at)
+    return sessions.get_session(conn, session_id)
+
+
+@app.get("/api/sessions")
+def list_sessions(conn: sqlite3.Connection = Depends(db.get_db)):
+    return sessions.list_sessions(conn)
 
 
 # ---- Static frontend (production) -------------------------------------------------

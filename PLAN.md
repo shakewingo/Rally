@@ -242,8 +242,25 @@ broken multimodal one.
 - ✅ Deployed and verified from the public internet at **http://8.149.134.170** —
   `/` serves the SPA, `/api/health` shows the schema, `/api/hello-qwen` returns a live
   `qwen3.7-plus` reply generated on the instance. Port 80 open in the security group.
-- Ops note: keep the instance running through judging (Jul 10–31); VPN TUN users need a
-  `DIRECT` split-tunnel rule for `8.149.134.170/32` to reach it with the VPN on.
+- ✅ VPN TUN users need a `DIRECT` split-tunnel rule for `8.149.134.170/32` to reach it with the VPN on.
+- Slow QwenCloud model calling enhancement
+
+**Sat Jul 4 — Day 1 (text ingestion) done:**
+- ✅ Root-caused slow API calls: qwen3.7-plus thinking mode burned ~1.7k hidden reasoning
+  tokens/call (~35s). `qwen.chat()` now defaults `enable_thinking: false` → ~1.5s, 75×
+  cheaper. Opt-in `thinking=True` kept for later reasoning-heavy calls.
+- ✅ `Observation` model (stroke enum coercion, confidence clamping), extraction prompt +
+  `parse_observations` (fence-stripping, strict JSON contract), `TextIngestor.extract`.
+- ✅ Episodic writes with raw-fallback: extraction failure stores the note with
+  `status='failed'`, zero observations, 201 — user input is never lost.
+- ✅ `POST /api/sessions` + `GET /api/sessions` (journal, newest-first); frontend
+  add-session form + journal cards with "what Rally noticed" observation chips.
+- ✅ TDD: 16 unit/API tests (LLM faked at the `qwen.chat` seam) + opt-in `-m live` test;
+  end-to-end verification with live Qwen: realistic note → 4 grounded observations
+  (slice/serve/competition/forehand, verbatim source_refs), non-tennis note → 0 obs,
+  edge probes (empty/malformed/missing/wrong-method) all clean.
+- ⏳ Thinking-mode fix + Day 1 not yet on ECS: laptop→ECS SSH blocked by VPN TUN until
+  the DIRECT rule is added (or deploy runs with TUN off).
 
 ## 7. Deliverables checklist (Devpost official rules, verified Jul 3)
 

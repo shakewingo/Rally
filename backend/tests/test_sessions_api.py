@@ -1,0 +1,120 @@
+"""API tests for session logging + journal. Qwen is faked at the qwen.chat seam;
+DB and app stack are real.
+"""
+
+import json
+
+import pytest
+
+from app import ingest, qwen
+
+FAKE_EXTRACTION = json.dumps(
+    [
+        {
+            "stroke": "backhand",
+            "situation": "pushed deep",
+            "outcome": "slice sails long",
+            "error_pattern": "slice floats long under depth pressure",
+            "confidence": 0.8,
+            "source_ref": "slice kept sailing long",
+        },
+        {
+            "stroke": "serve",
+            "situation": None,
+            "outcome": "strong day, ~6 aces",
+            "error_pattern": None,
+            "confidence": 0.9,
+            "source_ref": "Serve felt great",
+        },
+    ]
+)
+
+NOTE = (
+    "Played 2h with Alex. Backhand slice kept sailing long whenever he pushed me deep. "
+    "Serve felt great - maybe 6 aces."
+)
+
+
+@pytest.fixture
+def fake_qwen_ok(monkeypatch):
+    monkeypatch.setattr(qwen, "chat", lambda *a, **kw: FAKE_EXTRACTION)
+
+
+@pytest.fixture
+def fake_qwen_down(monkeypatch):
+    def boom(*a, **kw):
+        raise RuntimeError("qwen unavailable")
+
+    monkeypatch.setattr(qwen, "chat", boom)
+
+
+def test_post_session_stores_note_and_observations(client, fake_qwen_ok):
+    resp = client.post("/api/sessions", json={"note": NOTE, "played_at": "2026-07-04"})
+    assert resp.status_code == 201
+    body = resp.json()
+    assert body["status"] == "ingested"
+    assert body["raw_note"] == NOTE
+    assert body["played_at"] == "2026-07-04"
+    assert body["ingest_model"]
+    assert len(body["observations"]) == 2
+    assert body["observations"][0]["stroke"] == "backhand"
+    assert body["observations"][1]["confidence"] == 0.9
+
+
+def test_post_session_persists_across_requests(client, fake_qwen_ok):
+    session_id = client.post("/api/sessions", json={"note": NOTE}).json()["id"]
+    listed = client.get("/api/sessions").json()
+    assert [s["id"] for s in listed] == [session_id]
+    assert len(listed[0]["observations"]) == 2
+
+
+def test_extraction_failure_keeps_raw_note(client, fake_qwen_down):
+    resp = client.post("/api/sessions", json={"note": NOTE})
+    assert resp.status_code == 201  # user input is never lost to a model error
+    body = resp.json()
+    assert body["status"] == "failed"
+    assert body["raw_note"] == NOTE
+    assert body["observations"] == []
+    assert "qwen unavailable" in body["error"]
+
+
+def test_unparseable_extraction_keeps_raw_note(client, monkeypatch):
+    monkeypatch.setattr(qwen, "chat", lambda *a, **kw: "no json here, sorry")
+    body = client.post("/api/sessions", json={"note": NOTE}).json()
+    assert body["status"] == "failed"
+    assert body["observations"] == []
+
+
+def test_empty_note_rejected(client, fake_qwen_ok):
+    assert client.post("/api/sessions", json={"note": ""}).status_code == 422
+    assert client.post("/api/sessions", json={"note": "   "}).status_code == 422
+
+
+def test_journal_lists_newest_first(client, fake_qwen_ok):
+    first = client.post("/api/sessions", json={"note": "session one " + NOTE}).json()["id"]
+    second = client.post("/api/sessions", json={"note": "session two " + NOTE}).json()["id"]
+    listed = client.get("/api/sessions").json()
+    assert [s["id"] for s in listed] == [second, first]
+
+
+def test_extractor_receives_the_note(client, monkeypatch):
+    seen = {}
+
+    def capture(prompt, **kw):
+        seen["prompt"] = prompt
+        return FAKE_EXTRACTION
+
+    monkeypatch.setattr(qwen, "chat", capture)
+    client.post("/api/sessions", json={"note": NOTE})
+    assert NOTE in seen["prompt"]
+
+
+@pytest.mark.live
+def test_live_extraction_end_to_end(client):
+    """Real Qwen call: a realistic note produces at least one grounded observation."""
+    resp = client.post("/api/sessions", json={"note": NOTE})
+    assert resp.status_code == 201
+    body = resp.json()
+    assert body["status"] == "ingested"
+    strokes = {o["stroke"] for o in body["observations"]}
+    assert "backhand" in strokes or "serve" in strokes

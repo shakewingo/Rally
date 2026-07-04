@@ -9,7 +9,7 @@ client = OpenAI(
 completion = client.chat.completions.create(
   model="qwen3.7-plus",
   messages=[
-    {"role": "user", "content": "Hello!."}
+    {"role": "user", "content": "Hello!o."}
   ]
 )
 
