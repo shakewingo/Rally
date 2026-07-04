@@ -128,3 +128,36 @@ def test_never_reinforced_fades_in_five_runs(conn):
     for _ in range(5):
         memory.apply_ops(conn, _ops(), [sid])
     assert conn.execute("SELECT status FROM patterns").fetchone()["status"] == "faded"
+
+
+def test_get_scores_overall_mean_and_no_focus(conn):
+    s = memory.get_scores(conn)
+    assert len(s["dimensions"]) == 6
+    assert s["overall"] == 50.0
+    assert s["focus"] is None
+
+
+def test_current_focus_lowest_scoring_with_strong_pattern(conn):
+    conn.execute("UPDATE dimension_scores SET score=30 WHERE dimension='backhand'")
+    conn.execute("UPDATE dimension_scores SET score=60 WHERE dimension='serve'")
+    conn.execute("INSERT INTO patterns (statement,dimension,strength,status) VALUES ('b','backhand',0.7,'active')")
+    conn.execute("INSERT INTO patterns (statement,dimension,strength,status) VALUES ('s','serve',0.7,'active')")
+    assert memory.current_focus(conn) == "backhand"
+
+
+def test_current_focus_ignores_weak_patterns(conn):
+    conn.execute("INSERT INTO patterns (statement,dimension,strength,status) VALUES ('b','backhand',0.4,'active')")
+    assert memory.current_focus(conn) is None
+
+
+def test_list_patterns_hides_faded_by_default(conn):
+    conn.execute("INSERT INTO patterns (statement,dimension,strength,status) VALUES ('a','serve',0.7,'active')")
+    conn.execute("INSERT INTO patterns (statement,dimension,strength,status) VALUES ('f','volley',0.1,'faded')")
+    conn.execute("INSERT INTO patterns (statement,dimension,strength,status,evidence_json) VALUES ('r','slice',0.8,'resolved','[1,2]')")
+    default = memory.list_patterns(conn)
+    assert {p["statement"] for p in default} == {"a", "r"}
+    assert default[0]["strength"] >= default[-1]["strength"]  # strength desc
+    with_faded = memory.list_patterns(conn, include_faded=True)
+    assert {p["statement"] for p in with_faded} == {"a", "f", "r"}
+    resolved = next(p for p in default if p["statement"] == "r")
+    assert resolved["seen"] == 2  # len(evidence)
