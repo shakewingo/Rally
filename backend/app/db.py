@@ -19,12 +19,48 @@ def connect() -> sqlite3.Connection:
 
 
 def init_db() -> None:
+    """Create the schema and backfill columns added to it after first run.
+
+    `CREATE TABLE IF NOT EXISTS` never alters an existing table, so a DB created
+    against an older schema keeps its old shape. After (re)running the schema we
+    reconcile each table against the canonical schema and ADD COLUMN any that are
+    missing — an idempotent migration that keeps existing data.
+    """
     conn = connect()
     try:
-        conn.executescript(SCHEMA_PATH.read_text())
+        schema = SCHEMA_PATH.read_text()
+        conn.executescript(schema)
+        _add_missing_columns(conn, schema)
         conn.commit()
     finally:
         conn.close()
+
+
+def _add_missing_columns(conn: sqlite3.Connection, schema: str) -> None:
+    # Canonical column set per table, read from a throwaway DB built from the
+    # same schema — avoids brittle SQL parsing and stays correct as schema grows.
+    reference = sqlite3.connect(":memory:")
+    try:
+        reference.executescript(schema)
+        for (table,) in reference.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'"
+        ).fetchall():
+            want = {r[1]: r for r in reference.execute(f"PRAGMA table_info({table})")}
+            have = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+            for name, (_cid, _name, ctype, notnull, default, _pk) in want.items():
+                if name in have:
+                    continue
+                decl = f'"{name}" {ctype}'
+                if default is not None and "(" not in str(default):
+                    decl += f" DEFAULT {default}"  # constant default
+                elif default is None and notnull:
+                    decl += " NOT NULL DEFAULT ''"  # ADD COLUMN NOT NULL needs a default
+                # A non-constant default (e.g. datetime('now')) is illegal in
+                # ADD COLUMN, so such a column is added nullable without it. In
+                # practice these columns (timestamps) predate any migration.
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {decl}")
+    finally:
+        reference.close()
 
 
 def get_db():
