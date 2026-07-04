@@ -20,3 +20,11 @@ DB_PATH = Path(_env("RALLY_DB_PATH", str(Path(__file__).resolve().parent.parent 
 
 # Built frontend (frontend/dist) — served by FastAPI in production so ECS runs one process.
 FRONTEND_DIST = Path(__file__).resolve().parent.parent.parent / "frontend" / "dist"
+
+# --- Consolidation / decay (PLAN.md §4.1) — one tunable block ---
+DECAY_FACTOR = 0.85         # active, unreinforced patterns per run
+STRENGTHEN_BOOST = 0.3      # strength += BOOST × (1 − strength)
+FADE_FLOOR = 0.25           # strength below this → status 'faded'
+NEW_PATTERN_STRENGTH = 0.5  # a fresh pattern's starting strength
+EWMA_ALPHA = 0.35           # score ← ALPHA × rating + (1 − ALPHA) × score
+FOCUS_MIN_STRENGTH = 0.6    # focus = lowest score with an active pattern ≥ this
