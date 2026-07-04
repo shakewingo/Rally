@@ -242,13 +242,10 @@ broken multimodal one.
 - ✅ Deployed and verified from the public internet at **http://8.149.134.170** —
   `/` serves the SPA, `/api/health` shows the schema, `/api/hello-qwen` returns a live
   `qwen3.7-plus` reply generated on the instance. Port 80 open in the security group.
-- ✅ VPN TUN users need a `DIRECT` split-tunnel rule for `8.149.134.170/32` to reach it with the VPN on.
-- Slow QwenCloud model calling enhancement
+- ✅ VPN TUN users added a `DIRECT` split-tunnel rule for `8.149.134.170/32` to reach it with the VPN on.
+- TODO: slow QwenCloud model calling enhancement
 
 **Sat Jul 4 — Day 1 (text ingestion) done:**
-- ✅ Root-caused slow API calls: qwen3.7-plus thinking mode burned ~1.7k hidden reasoning
-  tokens/call (~35s). `qwen.chat()` now defaults `enable_thinking: false` → ~1.5s, 75×
-  cheaper. Opt-in `thinking=True` kept for later reasoning-heavy calls.
 - ✅ `Observation` model (stroke enum coercion, confidence clamping), extraction prompt +
   `parse_observations` (fence-stripping, strict JSON contract), `TextIngestor.extract`.
 - ✅ Episodic writes with raw-fallback: extraction failure stores the note with
@@ -259,8 +256,19 @@ broken multimodal one.
   end-to-end verification with live Qwen: realistic note → 4 grounded observations
   (slice/serve/competition/forehand, verbatim source_refs), non-tennis note → 0 obs,
   edge probes (empty/malformed/missing/wrong-method) all clean.
-- ⏳ Thinking-mode fix + Day 1 not yet on ECS: laptop→ECS SSH blocked by VPN TUN until
-  the DIRECT rule is added (or deploy runs with TUN off).
+- ✅ Slow-call root cause fixed: qwen3.7-plus thinking mode burned ~1.7k hidden reasoning
+  tokens/call (~35s); `qwen.chat()` now defaults `enable_thinking: false` → ~1.5s, ~75×
+  cheaper. `thinking=True` opt-in kept for reasoning-heavy calls later.
+- ✅ Real seed corpus: 67 actual coaching notes (lessons 15–94, Chinese) cleaned from
+  `data/demo.text` → `data/seed_sessions.jsonl`, mocked ~2-lessons/week cadence ending
+  Jul 1 (`data/build_seed.py`); `backend/scripts/seed.py` replays them through the live
+  API (`--limit/--start` control token spend). Live-verified: Chinese notes → English
+  observations with verbatim Chinese source_refs; stroke-specific lessons map right
+  (31→backhand, 55→serve). Full 67-session run deferred to Day 2 so sessions replay
+  through the complete memory loop (extraction + consolidation together).
+- ✅ Seeding surfaced a real bug, fixed with a regression test: request-scoped SQLite
+  connections cross FastAPI threadpool threads → intermittent 500s; now
+  `check_same_thread=False` (connection still request-scoped, used sequentially).
 
 ## 7. Deliverables checklist (Devpost official rules, verified Jul 3)
 

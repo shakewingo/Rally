@@ -34,6 +34,8 @@ Rules:
 - Only extract what the note actually says; never invent. Fewer, well-grounded
   observations beat many speculative ones.
 - Use "competition" for match-play/mental observations, "general" if nothing fits.
+- Notes may be in any language. Write situation/outcome/error_pattern in ENGLISH;
+  source_ref stays a verbatim quote in the note's original language.
 - Empty array [] is the correct answer for a note with no tennis content."""
 
 
