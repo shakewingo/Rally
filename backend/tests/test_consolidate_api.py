@@ -1,0 +1,113 @@
+"""Consolidation via the API. Fakes swap at the qwen.chat seam: extraction returns
+observations JSON; consolidation returns ops JSON."""
+
+import json
+
+import pytest
+
+from app import db, qwen
+
+
+def _fake_chat_obs(prompt, *, system=None, model=None, thinking=False):
+    return json.dumps([{
+        "stroke": "backhand", "situation": "pushed deep", "outcome": "slice sails long",
+        "error_pattern": "slice floats long under depth pressure", "confidence": 0.8,
+        "source_ref": "slice kept sailing long",
+    }])
+
+
+def _fake_chat_new(prompt, *, system=None, model=None, thinking=False):
+    return json.dumps({
+        "new_patterns": [{"statement": "Backhand slice floats long under depth pressure", "dimension": "backhand"}],
+        "strengthen": [], "resolve": [], "session_ratings": {"backhand": 40},
+    })
+
+
+def _fake_chat_strengthen(prompt, *, system=None, model=None, thinking=False):
+    return json.dumps({
+        "new_patterns": [], "strengthen": [1], "resolve": [], "session_ratings": {"backhand": 45},
+    })
+
+
+def _fake_chat_bad(prompt, *, system=None, model=None, thinking=False):
+    return "not json at all"
+
+
+def test_consolidate_creates_pattern_and_score(client, monkeypatch):
+    monkeypatch.setattr(qwen, "chat", _fake_chat_obs)
+    assert client.post("/api/sessions", json={"note": "backhand slice long"}).status_code == 201
+    monkeypatch.setattr(qwen, "chat", _fake_chat_new)
+    body = client.post("/api/consolidate").json()
+    assert body["status"] == "ok"
+    assert body["diff"]["new"] == 1
+    assert body["cursor_end"] == 1
+
+    pats = client.get("/api/patterns").json()
+    assert len(pats) == 1 and pats[0]["statement"].startswith("Backhand slice")
+
+    scores = client.get("/api/scores").json()
+    bh = next(d for d in scores["dimensions"] if d["dimension"] == "backhand")
+    assert bh["score"] == 46.5  # 0.35*40 + 0.65*50
+
+    assert client.get("/api/health").json()["consolidation_cursor"] == 1
+
+
+def test_consolidate_no_new_sessions_is_noop(client, monkeypatch):
+    monkeypatch.setattr(qwen, "chat", _fake_chat_new)
+    body = client.post("/api/consolidate").json()
+    assert body["diff"] == {"new": 0, "reinforced": 0, "decayed": 0, "faded": 0, "resolved": 0}
+    assert client.get("/api/health").json()["consolidation_cursor"] == 0
+
+
+def test_consolidate_llm_failure_preserves_state(client, monkeypatch):
+    monkeypatch.setattr(qwen, "chat", _fake_chat_obs)
+    client.post("/api/sessions", json={"note": "x"})
+    monkeypatch.setattr(qwen, "chat", _fake_chat_bad)
+    body = client.post("/api/consolidate").json()
+    assert body["status"] == "failed"
+    assert body["diff"]["new"] == 0
+    assert client.get("/api/health").json()["consolidation_cursor"] == 0  # not advanced
+    assert client.get("/api/patterns").json() == []  # nothing created
+
+    # A recovered model on retry consolidates the same session (cursor was preserved).
+    monkeypatch.setattr(qwen, "chat", _fake_chat_new)
+    retry = client.post("/api/consolidate").json()
+    assert retry["diff"]["new"] == 1
+
+
+def test_strengthen_across_two_sessions(client, monkeypatch):
+    monkeypatch.setattr(qwen, "chat", _fake_chat_obs)
+    client.post("/api/sessions", json={"note": "backhand slice long"})
+    monkeypatch.setattr(qwen, "chat", _fake_chat_new)
+    client.post("/api/consolidate")  # pattern id 1, strength 0.5
+
+    monkeypatch.setattr(qwen, "chat", _fake_chat_obs)
+    client.post("/api/sessions", json={"note": "backhand slice long again"})
+    monkeypatch.setattr(qwen, "chat", _fake_chat_strengthen)
+    body = client.post("/api/consolidate").json()
+    assert body["diff"]["reinforced"] == 1
+
+    pat = client.get("/api/patterns").json()[0]
+    assert pat["strength"] == 0.65  # 0.5 + 0.3*(1-0.5)
+    assert pat["seen"] == 2         # evidence from both sessions
+
+
+def test_patterns_include_faded_flag(client):
+    conn = db.connect()
+    conn.execute("INSERT INTO patterns (statement,dimension,strength,status) VALUES ('old','serve',0.1,'faded')")
+    conn.commit()
+    conn.close()
+    assert client.get("/api/patterns").json() == []
+    assert len(client.get("/api/patterns?include_faded=1").json()) == 1
+
+
+@pytest.mark.live
+def test_live_two_sessions_build_a_pattern(client):
+    """Real Qwen: two notes on the same weakness produce a reinforced backhand pattern."""
+    client.post("/api/sessions", json={"note": "Backhand slice kept sailing long when pushed deep."})
+    client.post("/api/consolidate")
+    client.post("/api/sessions", json={"note": "Again my backhand slice floated long under pressure."})
+    r = client.post("/api/consolidate").json()
+    assert r["status"] == "ok"
+    pats = client.get("/api/patterns").json()
+    assert any(p["dimension"] == "backhand" for p in pats)
