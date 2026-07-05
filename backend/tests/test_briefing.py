@@ -62,3 +62,30 @@ def test_render_packet_is_text_without_raw_notes(conn):
     assert "slice floats long" in text
     assert "backhand" in text
     assert isinstance(text, str)
+
+
+def _fake_brief(prompt, *, system=None, model=None, thinking=False):
+    return "Focus on your backhand slice today; take it earlier. Lean on your serve."
+
+
+def test_generate_briefing_stores_and_returns(conn, monkeypatch):
+    _add_session(conn)
+    conn.execute("INSERT INTO patterns (statement,dimension,strength,status,evidence_json) VALUES ('slice floats long','backhand',0.82,'active','[1,2]')")
+    monkeypatch.setattr(qwen, "chat", _fake_brief)
+    out = briefing.generate_briefing(conn)
+    assert out["content"].startswith("Focus on your backhand")
+    assert out["grounded_in"]["patterns"][0]["seen"] == 2
+    assert isinstance(out["briefing_id"], int)
+    row = conn.execute("SELECT content, context_json FROM briefings WHERE id=?", (out["briefing_id"],)).fetchone()
+    assert row["content"] == out["content"]
+    assert json.loads(row["context_json"])["patterns"][0]["statement"] == "slice floats long"
+
+
+def test_latest_briefing(conn, monkeypatch):
+    assert briefing.latest_briefing(conn) is None
+    _add_session(conn)
+    monkeypatch.setattr(qwen, "chat", _fake_brief)
+    briefing.generate_briefing(conn)
+    latest = briefing.latest_briefing(conn)
+    assert latest["content"].startswith("Focus on your backhand")
+    assert "grounded_in" in latest

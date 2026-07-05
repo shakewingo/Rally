@@ -58,3 +58,42 @@ def _render_packet(ctx: dict) -> str:
         for r in ctx["resolved"]:
             lines.append(f"- [{r['dimension']}] {r['statement']}")
     return "\n".join(lines)
+
+
+BRIEFING_SYSTEM = """You are Rally, a tennis coach writing a SHORT pre-session briefing for one
+player, based only on the memory state provided (patterns, scores, trends, resolved weaknesses).
+
+Write 4-6 sentences of spoken-style coaching advice:
+- name the ONE thing to focus on this session (usually the current focus or the strongest pattern),
+- give a concrete on-court adjustment for it,
+- point to a strength to lean on,
+- if a weakness is marked resolved, celebrate it in one line.
+
+Rules:
+- Give ADVICE. Do NOT list or restate the data. No bullet points, no headings.
+- If memory is thin (few/no patterns, scores near 50), say it's early and keep advice general -
+  do not invent specifics.
+- Second person ("you"), encouraging, concrete. No preamble like "Here is your briefing"."""
+
+
+def generate_briefing(conn: sqlite3.Connection) -> dict:
+    """Assemble memory, generate the briefing, store it, and return it with its grounding."""
+    ctx = assemble_context(conn)
+    reply = qwen.chat(_render_packet(ctx), system=BRIEFING_SYSTEM, model=config.QWEN_CHAT_MODEL)
+    content = (reply or "").strip()
+    cur = conn.execute(
+        "INSERT INTO briefings (content, context_json) VALUES (?, ?)",
+        (content, json.dumps(ctx)),
+    )
+    return {"briefing_id": cur.lastrowid, "content": content, "grounded_in": ctx}
+
+
+def latest_briefing(conn: sqlite3.Connection) -> dict | None:
+    """The most recent stored briefing, with its grounding, or None."""
+    row = conn.execute(
+        "SELECT id, content, context_json, created_at FROM briefings ORDER BY id DESC LIMIT 1"
+    ).fetchone()
+    if row is None:
+        return None
+    return {"briefing_id": row["id"], "content": row["content"],
+            "grounded_in": json.loads(row["context_json"]), "created_at": row["created_at"]}
