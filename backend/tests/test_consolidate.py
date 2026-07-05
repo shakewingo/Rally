@@ -32,7 +32,7 @@ def _ops(new_patterns=None, strengthen=None, resolve=None, ratings=None):
 
 def test_apply_new_pattern(conn):
     sid = _add_session(conn)
-    diff = memory.apply_ops(
+    diff = consolidate.apply_ops(
         conn, _ops(new_patterns=[{"statement": "s", "dimension": "backhand"}]), [sid]
     )
     assert diff["new"] == 1
@@ -48,7 +48,7 @@ def test_apply_new_pattern(conn):
 def test_apply_strengthen(conn):
     sid = _add_session(conn)
     conn.execute("INSERT INTO patterns (statement, dimension, strength) VALUES ('p','backhand',0.5)")
-    diff = memory.apply_ops(conn, _ops(strengthen=[1]), [sid])
+    diff = consolidate.apply_ops(conn, _ops(strengthen=[1]), [sid])
     assert diff["reinforced"] == 1
     row = conn.execute("SELECT strength, reinforced_count FROM patterns WHERE id=1").fetchone()
     assert row["strength"] == 0.65
@@ -58,7 +58,7 @@ def test_apply_strengthen(conn):
 def test_apply_decay_untouched(conn):
     sid = _add_session(conn)
     conn.execute("INSERT INTO patterns (statement, dimension, strength) VALUES ('p','serve',0.5)")
-    diff = memory.apply_ops(conn, _ops(), [sid])
+    diff = consolidate.apply_ops(conn, _ops(), [sid])
     assert diff["decayed"] == 1
     assert conn.execute("SELECT strength FROM patterns").fetchone()["strength"] == 0.425
 
@@ -67,7 +67,7 @@ def test_decay_skips_touched(conn):
     sid = _add_session(conn)
     conn.execute("INSERT INTO patterns (statement,dimension,strength) VALUES ('p1','serve',0.5)")
     conn.execute("INSERT INTO patterns (statement,dimension,strength) VALUES ('p3','volley',0.5)")
-    memory.apply_ops(
+    consolidate.apply_ops(
         conn,
         _ops(new_patterns=[{"statement": "p2", "dimension": "forehand"}], strengthen=[1]),
         [sid],
@@ -81,7 +81,7 @@ def test_decay_skips_touched(conn):
 def test_fade_floor(conn):
     sid = _add_session(conn)
     conn.execute("INSERT INTO patterns (statement,dimension,strength) VALUES ('p','serve',0.29)")
-    diff = memory.apply_ops(conn, _ops(), [sid])
+    diff = consolidate.apply_ops(conn, _ops(), [sid])
     row = conn.execute("SELECT strength, status FROM patterns").fetchone()
     assert row["strength"] == pytest.approx(0.2465)
     assert row["status"] == "faded"
@@ -91,7 +91,7 @@ def test_fade_floor(conn):
 def test_strengthen_reactivates_faded(conn):
     sid = _add_session(conn)
     conn.execute("INSERT INTO patterns (statement,dimension,strength,status) VALUES ('p','serve',0.2,'faded')")
-    memory.apply_ops(conn, _ops(strengthen=[1]), [sid])
+    consolidate.apply_ops(conn, _ops(strengthen=[1]), [sid])
     row = conn.execute("SELECT strength, status FROM patterns").fetchone()
     assert row["status"] == "active"
     assert row["strength"] == pytest.approx(0.44)
@@ -100,14 +100,14 @@ def test_strengthen_reactivates_faded(conn):
 def test_resolve(conn):
     sid = _add_session(conn)
     conn.execute("INSERT INTO patterns (statement,dimension,strength) VALUES ('p','serve',0.5)")
-    diff = memory.apply_ops(conn, _ops(resolve=[{"pattern_id": 1, "evidence": "fixed"}]), [sid])
+    diff = consolidate.apply_ops(conn, _ops(resolve=[{"pattern_id": 1, "evidence": "fixed"}]), [sid])
     assert diff["resolved"] == 1
     assert conn.execute("SELECT status FROM patterns").fetchone()["status"] == "resolved"
 
 
 def test_ewma_score(conn):
     sid = _add_session(conn)
-    memory.apply_ops(conn, _ops(ratings={"backhand": 40}), [sid])
+    consolidate.apply_ops(conn, _ops(ratings={"backhand": 40}), [sid])
     score = conn.execute("SELECT score FROM dimension_scores WHERE dimension='backhand'").fetchone()["score"]
     assert score == 46.5
     assert conn.execute("SELECT COUNT(*) c FROM score_history").fetchone()["c"] == 1
@@ -117,7 +117,7 @@ def test_three_reinforcements_reach_083(conn):
     sid = _add_session(conn)
     conn.execute("INSERT INTO patterns (statement,dimension,strength) VALUES ('p','backhand',0.5)")
     for _ in range(3):
-        memory.apply_ops(conn, _ops(strengthen=[1]), [sid])
+        consolidate.apply_ops(conn, _ops(strengthen=[1]), [sid])
     strength = conn.execute("SELECT strength FROM patterns").fetchone()["strength"]
     assert round(strength, 2) == 0.83
 
@@ -126,7 +126,7 @@ def test_never_reinforced_fades_in_five_runs(conn):
     sid = _add_session(conn)
     conn.execute("INSERT INTO patterns (statement,dimension,strength) VALUES ('p','serve',0.5)")
     for _ in range(5):
-        memory.apply_ops(conn, _ops(), [sid])
+        consolidate.apply_ops(conn, _ops(), [sid])
     assert conn.execute("SELECT status FROM patterns").fetchone()["status"] == "faded"
 
 

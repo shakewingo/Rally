@@ -1,16 +1,18 @@
 """Consolidation: the memory core's reflection step (PLAN.md §4.1).
 
-One Qwen call per run PROPOSES ops (new/strengthen/resolve/ratings); memory.py
-APPLIES the strength math. Cursor-based (nanobot .dream_cursor): each run consumes
-only sessions past meta['consolidation_cursor']. Failure never corrupts state — the
-run is logged 'failed', the cursor stays put, patterns/scores are untouched.
+The whole write flow lives here: one Qwen call PROPOSES ops (new/strengthen/resolve/
+ratings) via `propose_ops`, and `apply_ops` APPLIES the strength math mechanically —
+deterministic, debuggable, unit-testable with zero mocks. Cursor-based (nanobot
+.dream_cursor): each run consumes only sessions past meta['consolidation_cursor'].
+Failure never corrupts state — the run is logged 'failed', the cursor stays put,
+patterns/scores are untouched. (Reads of the resulting patterns/scores live in memory.py.)
 """
 
 import json
 import re
 import sqlite3
 
-from . import config, memory, prompts, qwen
+from . import config, prompts, qwen
 from .models import DIMENSIONS, STROKES
 
 
@@ -121,19 +123,121 @@ def _clean_ratings(value: object) -> dict:
     return out
 
 
-def _build_prompt(observations: list[dict], patterns: list[dict]) -> str:
-    return prompts.render("consolidation_user.jinja", observations=observations, patterns=patterns)
-
-
 def propose_ops(observations: list[dict], patterns: list[dict]) -> dict:
     """Ask Qwen to propose consolidation ops; returns a validated ops dict."""
     known_ids = {p["id"] for p in patterns}
     reply = qwen.chat(
-        _build_prompt(observations, patterns),
+        prompts.render("consolidation_user.jinja", observations=observations, patterns=patterns),
         system=prompts.render("consolidation_system.jinja"),
         model=config.QWEN_CHAT_MODEL,
     )
     return parse_ops(reply, known_ids)
+
+
+def apply_ops(conn: sqlite3.Connection, ops: dict, session_ids: list[int]) -> dict:
+    """Apply consolidation ops mechanically and return the diff counts.
+
+    Order matters: strengthen and new_patterns mark patterns as "touched" so the
+    decay pass skips them — a pattern seen this run must not fade this run.
+
+    Args:
+        conn: request-scoped SQLite connection.
+        ops: validated ops dict (parse_ops) with keys new_patterns, strengthen,
+            resolve, session_ratings.
+        session_ids: sessions consumed this run; recorded as pattern evidence and
+            (their max) as the score_history session id.
+
+    Returns:
+        dict: {new, reinforced, decayed, faded, resolved} counts.
+    """
+    touched: set[int] = set()
+    reinforced = _strengthen(conn, ops["strengthen"], session_ids, touched)
+    new = _insert_new(conn, ops["new_patterns"], session_ids, touched)
+    decayed, faded = _decay(conn, touched)
+    resolved = _resolve(conn, ops["resolve"])
+    _score(conn, ops["session_ratings"], max(session_ids))
+    return {"new": new, "reinforced": reinforced, "decayed": decayed,
+            "faded": faded, "resolved": resolved}
+
+
+def _strengthen(conn, ids, session_ids, touched) -> int:
+    count = 0
+    for pid in ids:
+        row = conn.execute("SELECT strength, evidence_json FROM patterns WHERE id=?", (pid,)).fetchone()
+        if row is None:
+            continue
+        strength = row["strength"] + config.STRENGTHEN_BOOST * (1 - row["strength"])
+        evidence = _merge_evidence(row["evidence_json"], session_ids)
+        conn.execute(
+            """UPDATE patterns
+               SET strength=?, reinforced_count=reinforced_count+1, evidence_json=?,
+                   last_reinforced_at=datetime('now'), status='active'
+               WHERE id=?""",
+            (strength, json.dumps(evidence), pid),
+        )
+        touched.add(pid)
+        count += 1
+    return count
+
+
+def _insert_new(conn, items, session_ids, touched) -> int:
+    count = 0
+    evidence = json.dumps(sorted(set(session_ids)))
+    for item in items:
+        cur = conn.execute(
+            """INSERT INTO patterns (statement, dimension, strength, reinforced_count, evidence_json, status)
+               VALUES (?, ?, ?, 1, ?, 'active')""",
+            (item["statement"], item["dimension"], config.NEW_PATTERN_STRENGTH, evidence),
+        )
+        touched.add(cur.lastrowid)
+        count += 1
+    return count
+
+
+def _decay(conn, touched) -> tuple[int, int]:
+    decayed = faded = 0
+    for row in conn.execute("SELECT id, strength FROM patterns WHERE status='active'").fetchall():
+        if row["id"] in touched:
+            continue
+        strength = row["strength"] * config.DECAY_FACTOR
+        status = "faded" if strength < config.FADE_FLOOR else "active"
+        conn.execute("UPDATE patterns SET strength=?, status=? WHERE id=?", (strength, status, row["id"]))
+        decayed += 1
+        if status == "faded":
+            faded += 1
+    return decayed, faded
+
+
+def _resolve(conn, items) -> int:
+    count = 0
+    for item in items:
+        conn.execute("UPDATE patterns SET status='resolved' WHERE id=?", (item["pattern_id"],))
+        count += 1
+    return count
+
+
+def _score(conn, ratings, score_session_id) -> None:
+    for dimension, rating in ratings.items():
+        row = conn.execute("SELECT score FROM dimension_scores WHERE dimension=?", (dimension,)).fetchone()
+        if row is None:
+            continue  # only the six seeded dimensions are scored
+        score = config.EWMA_ALPHA * rating + (1 - config.EWMA_ALPHA) * row["score"]
+        conn.execute(
+            "UPDATE dimension_scores SET score=?, updated_at=datetime('now') WHERE dimension=?",
+            (score, dimension),
+        )
+        conn.execute(
+            "INSERT INTO score_history (session_id, dimension, score) VALUES (?, ?, ?)",
+            (score_session_id, dimension, score),
+        )
+
+
+def _merge_evidence(evidence_json, session_ids) -> list[int]:
+    try:
+        existing = json.loads(evidence_json) if evidence_json else []
+    except (json.JSONDecodeError, TypeError):
+        existing = []
+    return sorted(set(existing) | set(session_ids))
 
 
 def _zero() -> dict:
@@ -172,7 +276,7 @@ def run_consolidation(conn: sqlite3.Connection) -> dict:
         return {"run_id": run_id, "cursor_start": cursor_start, "cursor_end": cursor_end,
                 "status": "failed", "diff": _zero()}
 
-    diff = memory.apply_ops(conn, ops, session_ids)
+    diff = apply_ops(conn, ops, session_ids)
     run_id = _log_run(conn, cursor_start, cursor_end, diff, status="ok")
     _set_cursor(conn, cursor_end)
     return {"run_id": run_id, "cursor_start": cursor_start, "cursor_end": cursor_end,
