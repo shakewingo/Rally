@@ -38,16 +38,11 @@ def assemble_context(conn: sqlite3.Connection) -> dict:
     }
 
 
-def _render_packet(ctx: dict) -> str:
-    """Render the packet as compact text for the model (never includes raw session notes)."""
-    return prompts.render("briefing_user.jinja", ctx=ctx)
-
-
 def generate_briefing(conn: sqlite3.Connection) -> dict:
     """Assemble memory, generate the briefing, store it, and return it with its grounding."""
     ctx = assemble_context(conn)
     reply = qwen.chat(
-        _render_packet(ctx),
+        prompts.render("briefing_user.jinja", ctx=ctx),
         system=prompts.render("briefing_system.jinja"),
         model=config.QWEN_CHAT_MODEL,
     )

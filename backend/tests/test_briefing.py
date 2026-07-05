@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from app import briefing, config, db, memory, qwen
+from app import briefing, config, db, memory, prompts, qwen
 
 
 @pytest.fixture
@@ -55,10 +55,10 @@ def test_assemble_context(conn):
     assert len(ctx["scores"]) == 6
 
 
-def test_render_packet_is_text_without_raw_notes(conn):
+def test_briefing_packet_renders_without_raw_notes(conn):
     _add_session(conn)
     conn.execute("INSERT INTO patterns (statement,dimension,strength,status) VALUES ('slice floats long','backhand',0.82,'active')")
-    text = briefing._render_packet(briefing.assemble_context(conn))
+    text = prompts.render("briefing_user.jinja", ctx=briefing.assemble_context(conn))
     assert "slice floats long" in text
     assert "backhand" in text
     assert isinstance(text, str)
