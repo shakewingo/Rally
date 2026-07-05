@@ -11,6 +11,7 @@ import json
 import sqlite3
 
 from . import config
+from .models import DIMENSIONS
 
 
 def apply_ops(conn: sqlite3.Connection, ops: dict, session_ids: list[int]) -> dict:
@@ -163,3 +164,14 @@ def current_focus(conn: sqlite3.Connection) -> str | None:
         (config.FOCUS_MIN_STRENGTH,),
     ).fetchone()
     return row["dimension"] if row else None
+
+
+def recent_score_deltas(conn: sqlite3.Connection) -> dict[str, float]:
+    """Per-dimension latest-minus-previous score from score_history (0.0 if <2 points)."""
+    out: dict[str, float] = {}
+    for dim in DIMENSIONS:
+        rows = conn.execute(
+            "SELECT score FROM score_history WHERE dimension=? ORDER BY id DESC LIMIT 2", (dim,)
+        ).fetchall()
+        out[dim] = round(rows[0]["score"] - rows[1]["score"], 1) if len(rows) >= 2 else 0.0
+    return out
