@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, field_validator
 
-from . import config, consolidate, db, memory, qwen, sessions
+from . import briefing, config, consolidate, db, memory, qwen, sessions
 
 
 @asynccontextmanager
@@ -89,6 +89,18 @@ def get_patterns(include_faded: bool = False, conn: sqlite3.Connection = Depends
 def get_scores(conn: sqlite3.Connection = Depends(db.get_db)):
     """Dashboard: six dimension scores + overall + current focus."""
     return memory.get_scores(conn)
+
+
+@app.post("/api/briefing")
+def create_briefing(conn: sqlite3.Connection = Depends(db.get_db)):
+    """Generate a pre-session briefing from current memory; stores + returns it."""
+    return briefing.generate_briefing(conn)
+
+
+@app.get("/api/briefing")
+def read_briefing(conn: sqlite3.Connection = Depends(db.get_db)):
+    """The latest stored briefing (or null)."""
+    return briefing.latest_briefing(conn)
 
 
 # ---- Static frontend (production) -------------------------------------------------
