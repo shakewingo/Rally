@@ -24,6 +24,17 @@ interface Session {
   observations: Observation[]
 }
 
+interface Briefing {
+  briefing_id: number
+  content: string
+  grounded_in: {
+    focus: string | null
+    scores: { dimension: string; score: number; delta: number }[]
+    patterns: { statement: string; dimension: string; seen: number; strength: number }[]
+  }
+  created_at?: string
+}
+
 function formatDiff(d: Record<string, number>): string {
   const parts: string[] = []
   if (d.new) parts.push(`${d.new} new`)
@@ -42,6 +53,7 @@ export default function App() {
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [banner, setBanner] = useState<string | null>(null)
+  const [briefing, setBriefing] = useState<Briefing | null>(null)
 
   const refresh = () =>
     fetch('/api/sessions')
@@ -51,6 +63,7 @@ export default function App() {
 
   useEffect(() => {
     refresh()
+    fetch('/api/briefing').then((r) => r.json()).then(setBriefing).catch(() => {})
   }, [])
 
   async function submit(e: FormEvent) {
@@ -69,6 +82,8 @@ export default function App() {
       setPlayedAt('')
       const cons = await fetch('/api/consolidate', { method: 'POST' })
       if (cons.ok) setBanner(formatDiff((await cons.json()).diff))
+      const brief = await fetch('/api/briefing', { method: 'POST' })
+      if (brief.ok) setBriefing(await brief.json())
       await refresh()
     } catch (e) {
       setError(String(e))
@@ -84,6 +99,39 @@ export default function App() {
           <h1 className="text-3xl font-semibold tracking-tight">Rally</h1>
           <p className="text-stone-500 mt-1">Your AI tennis memory coach</p>
         </header>
+
+        {briefing && (
+          <section className="rounded-xl border border-emerald-200 bg-emerald-50 p-5 space-y-3">
+            <h2 className="text-xs font-medium uppercase tracking-wide text-emerald-700">
+              Before your next session
+            </h2>
+            <p className="text-sm leading-relaxed text-stone-800 whitespace-pre-wrap">
+              {briefing.content}
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {briefing.grounded_in.focus && (
+                <span className="rounded-full bg-emerald-600 text-white px-2 py-0.5 text-xs">
+                  focus: {briefing.grounded_in.focus}
+                </span>
+              )}
+              {briefing.grounded_in.patterns.slice(0, 2).map((p, i) => (
+                <span key={`p${i}`} className="rounded-full bg-white border border-emerald-300 px-2 py-0.5 text-xs text-emerald-800">
+                  {p.dimension} ×{p.seen}
+                </span>
+              ))}
+              {briefing.grounded_in.scores
+                .filter((s) => s.delta !== 0)
+                .sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta))
+                .slice(0, 3)
+                .map((s) => (
+                  <span key={s.dimension} className="rounded-full bg-white border border-emerald-300 px-2 py-0.5 text-xs text-stone-700">
+                    {s.dimension} {s.score}
+                    {s.delta > 0 ? '↑' : '↓'}
+                  </span>
+                ))}
+            </div>
+          </section>
+        )}
 
         <form onSubmit={submit} className="rounded-xl border border-stone-200 bg-white p-5 shadow-sm space-y-3">
           <label className="block text-sm font-medium uppercase tracking-wide text-stone-400">
