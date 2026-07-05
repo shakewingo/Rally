@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from app import config, db, memory, qwen
+from app import briefing, config, db, memory, qwen
 
 
 @pytest.fixture
@@ -30,3 +30,35 @@ def test_recent_score_deltas(conn):
     assert deltas["backhand"] == -6.0
     assert deltas["serve"] == 0.0     # only one point
     assert deltas["volley"] == 0.0    # no points
+
+
+def test_assemble_context(conn):
+    sid = _add_session(conn)
+    # active patterns (strength desc, capped), a faded (excluded), a resolved (win)
+    conn.execute("INSERT INTO patterns (statement,dimension,strength,status,evidence_json) VALUES ('slice floats long','backhand',0.82,'active','[1,2,3,4,5]')")
+    conn.execute("INSERT INTO patterns (statement,dimension,strength,status) VALUES ('weak second serve','serve',0.6,'active')")
+    conn.execute("INSERT INTO patterns (statement,dimension,strength,status) VALUES ('old thing','volley',0.1,'faded')")
+    conn.execute("INSERT INTO patterns (statement,dimension,strength,status) VALUES ('net rushing fixed','volley',0.7,'resolved')")
+    conn.execute("UPDATE dimension_scores SET score=38 WHERE dimension='backhand'")
+    conn.execute("INSERT INTO score_history (session_id, dimension, score) VALUES (?, 'backhand', 42)", (sid,))
+    conn.execute("INSERT INTO score_history (session_id, dimension, score) VALUES (?, 'backhand', 38)", (sid,))
+
+    ctx = briefing.assemble_context(conn)
+    statements = [p["statement"] for p in ctx["patterns"]]
+    assert statements == ["slice floats long", "weak second serve"]   # strength desc, active only
+    assert "old thing" not in statements                              # faded excluded
+    assert ctx["patterns"][0]["seen"] == 5
+    assert ctx["focus"] == "backhand"                                 # lowest score w/ active pattern >= 0.6
+    assert [r["statement"] for r in ctx["resolved"]] == ["net rushing fixed"]
+    bh = next(s for s in ctx["scores"] if s["dimension"] == "backhand")
+    assert bh["score"] == 38 and bh["delta"] == -4.0
+    assert len(ctx["scores"]) == 6
+
+
+def test_render_packet_is_text_without_raw_notes(conn):
+    _add_session(conn)
+    conn.execute("INSERT INTO patterns (statement,dimension,strength,status) VALUES ('slice floats long','backhand',0.82,'active')")
+    text = briefing._render_packet(briefing.assemble_context(conn))
+    assert "slice floats long" in text
+    assert "backhand" in text
+    assert isinstance(text, str)
