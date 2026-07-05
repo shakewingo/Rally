@@ -106,3 +106,14 @@ reply is logged and skipped, never corrupting memory). Read it back via `GET /ap
 Scouting Report — active + resolved, faded hidden unless `?include_faded=1`) and `GET /api/scores`
 (dimension scores + overall + current focus). The consolidation constants live in one tunable
 block in [backend/app/config.py](backend/app/config.py).
+
+### Briefing (Day 3)
+
+`POST /api/briefing` assembles a bounded memory packet — top patterns by strength, the six
+dimension scores with deltas, the current focus, and any resolved weaknesses — purely from the
+consolidated tables (no raw logs, no embeddings), then makes one Qwen reasoning call to write a
+short pre-session briefing. It's stored to `briefings` with the exact context it used
+(`context_json`), so every briefing is traceable to the memory that produced it. `GET /api/briefing`
+returns the latest. Thin memory yields generic advice; rich memory yields specific advice — the
+same code, which is the "session 1 vs session 8" demo.
+

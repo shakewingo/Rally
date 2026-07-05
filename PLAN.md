@@ -287,6 +287,20 @@ broken multimodal one.
   tests faking `qwen.chat` (happy/no-op/failure/strengthen/faded) + one `-m live` e2e.
   Fast suite: 46 passing (was 16).
 
+**Sat Jul 5 — Day 3 (retrieval + briefing) done:**
+- ✅ `briefing.assemble_context`: bounded memory packet (top-8 active patterns by strength +
+  six scores with deltas + focus + resolved wins) via pure SQL over Day-2 memory — no raw
+  logs, no embeddings (the evidence graph already encodes relevance; decision recorded in
+  the Day-3 spec).
+- ✅ `briefing.generate_briefing`: one `qwen3.7-plus` reasoning call turns the packet into
+  4–6 sentences of advice; stored to `briefings` with `context_json` (traceable). Thin memory
+  → generic brief, rich memory → specific brief — same code, the demo money-shot.
+- ✅ `POST /api/briefing` (generate + store + return with grounding) · `GET /api/briefing`
+  (latest); frontend "Before your next session" card with the advice + a grounded-in chip row,
+  refreshed after each logged session.
+- ✅ TDD: assembly/delta/generation unit tests (real SQLite; `qwen.chat` faked) + API tests
+  (post/get/null/thin-memory) + one `-m live` e2e. Fast suite: 54 passing (was 46).
+
 ## 7. Deliverables checklist (Devpost official rules, verified Jul 3)
 
 **Deadline: Jul 9, 2026, 2:00pm PDT.** Judging Jul 10–31; winners ~Aug 7. MemoryAgent prize:
