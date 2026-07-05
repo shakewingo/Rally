@@ -10,7 +10,7 @@ import json
 import re
 import sqlite3
 
-from . import config, memory, qwen
+from . import config, memory, prompts, qwen
 from .models import DIMENSIONS, STROKES
 
 
@@ -121,51 +121,8 @@ def _clean_ratings(value: object) -> dict:
     return out
 
 
-CONSOLIDATION_SYSTEM = """You maintain an evolving memory of ONE tennis player's game.
-
-You are given NEW OBSERVATIONS from recent sessions and the player's CURRENT PATTERNS
-(durable plain-English facts about their game, each with an id, dimension, strength, status).
-
-Propose how the memory should change. Return ONLY a JSON object, no prose, no code fences:
-
-{
-  "new_patterns":    [{"statement": "<plain-English fact about the player>", "dimension": "<forehand|backhand|slice|volley|serve|competition|general>"}],
-  "strengthen":      [<id of an existing pattern the new observations reinforce>],
-  "resolve":         [{"pattern_id": <id>, "evidence": "<why this weakness now looks fixed>"}],
-  "session_ratings": {"<dimension>": <0-100 how the player performed on that dimension THIS session>}
-}
-
-Rules:
-- Prefer strengthening an existing pattern over creating a near-duplicate one.
-- Only create a new pattern for something genuinely not already covered.
-- resolve a pattern only when the observations show the weakness is now a strength.
-- Rate only the dimensions the observations give real evidence for. Omit the rest.
-- Statements describe the PLAYER over time ("Backhand slice floats long under depth pressure"),
-  not a single session. Write them in English regardless of the note's language.
-- Every list may be empty. Return valid JSON only."""
-
-
 def _build_prompt(observations: list[dict], patterns: list[dict]) -> str:
-    obs_lines = []
-    for o in observations:
-        parts = [f"[session {o['session_id']}]", o["stroke"]]
-        if o.get("situation"):
-            parts.append(f"situation={o['situation']}")
-        if o.get("outcome"):
-            parts.append(f"outcome={o['outcome']}")
-        if o.get("error_pattern"):
-            parts.append(f"error={o['error_pattern']}")
-        obs_lines.append(" · ".join(parts))
-    pat_lines = [
-        f"id={p['id']} [{p['dimension']}] strength={p['strength']:.2f} status={p['status']} :: {p['statement']}"
-        for p in patterns
-    ]
-    return (
-        "NEW OBSERVATIONS (since last consolidation):\n"
-        + ("\n".join(obs_lines) if obs_lines else "(none)")
-        + "\n\nCURRENT PATTERNS:\n"
-        + ("\n".join(pat_lines) if pat_lines else "(none yet)")
-    )
+    return prompts.render("consolidation_user.jinja", observations=observations, patterns=patterns)
 
 
 def propose_ops(observations: list[dict], patterns: list[dict]) -> dict:
@@ -173,7 +130,7 @@ def propose_ops(observations: list[dict], patterns: list[dict]) -> dict:
     known_ids = {p["id"] for p in patterns}
     reply = qwen.chat(
         _build_prompt(observations, patterns),
-        system=CONSOLIDATION_SYSTEM,
+        system=prompts.render("consolidation_system.jinja"),
         model=config.QWEN_CHAT_MODEL,
     )
     return parse_ops(reply, known_ids)

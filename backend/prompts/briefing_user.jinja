@@ -1,0 +1,21 @@
+Overall score: {{ ctx.overall }}/100
+Current focus: {{ ctx.focus or 'none yet' }}
+
+PATTERNS (strongest first):
+{% for p in ctx.patterns %}
+- [{{ p.dimension }}] {{ p.statement }} (seen {{ p.seen }}x, strength {{ p.strength }})
+{% else %}
+- (none yet - memory is still thin)
+{% endfor %}
+
+DIMENSION SCORES (0-100, change vs last session):
+{% for s in ctx.scores %}
+- {{ s.dimension }}: {{ s.score }} ({{ 'up' if s.delta > 0 else ('down' if s.delta < 0 else 'flat') }} {{ s.delta|abs }})
+{% endfor %}
+{% if ctx.resolved %}
+
+RESOLVED (fixed weaknesses - wins to celebrate):
+{% for r in ctx.resolved %}
+- [{{ r.dimension }}] {{ r.statement }}
+{% endfor %}
+{% endif %}

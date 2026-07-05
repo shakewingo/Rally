@@ -11,32 +11,12 @@ import re
 
 from pydantic import ValidationError
 
-from . import config, qwen
+from . import config, prompts, qwen
 from .models import STROKES, Observation
 
 
 class IngestError(Exception):
     """Raised when the model output cannot be parsed into observations."""
-
-
-EXTRACTION_SYSTEM = f"""You are a tennis coach's analyst. You turn a player's freeform \
-session note into structured observations.
-
-Return ONLY a JSON array (no prose, no markdown fences). Each element:
-  {{"stroke": one of {list(STROKES)},
-    "situation": short context like "under pressure" or "second serve", or null,
-    "outcome": what happened, or null,
-    "error_pattern": the recurring mistake if the note shows one, or null,
-    "confidence": 0.0-1.0, how clearly the note supports this observation,
-    "source_ref": short verbatim quote from the note this came from}}
-
-Rules:
-- Only extract what the note actually says; never invent. Fewer, well-grounded
-  observations beat many speculative ones.
-- Use "competition" for match-play/mental observations, "general" if nothing fits.
-- Notes may be in any language. Write situation/outcome/error_pattern in ENGLISH;
-  source_ref stays a verbatim quote in the note's original language.
-- Empty array [] is the correct answer for a note with no tennis content."""
 
 
 def parse_observations(raw: str) -> list[Observation]:
@@ -62,5 +42,9 @@ def parse_observations(raw: str) -> list[Observation]:
 def extract(note: str) -> tuple[list[Observation], str]:
     """Run Qwen extraction on a note; returns (observations, model_used)."""
     model = config.QWEN_CHAT_MODEL
-    reply = qwen.chat(f"Session note:\n{note}", system=EXTRACTION_SYSTEM, model=model)
+    reply = qwen.chat(
+        prompts.render("extraction_user.jinja", note=note),
+        system=prompts.render("extraction_system.jinja", strokes=list(STROKES)),
+        model=model,
+    )
     return parse_observations(reply), model

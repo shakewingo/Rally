@@ -1,0 +1,13 @@
+NEW OBSERVATIONS (since last consolidation):
+{% for o in observations %}
+{{ "[session %s] · %s"|format(o.session_id, o.stroke) }}{{ " · situation=%s"|format(o.situation) if o.situation else "" }}{{ " · outcome=%s"|format(o.outcome) if o.outcome else "" }}{{ " · error=%s"|format(o.error_pattern) if o.error_pattern else "" }}
+{% else %}
+(none)
+{% endfor %}
+
+CURRENT PATTERNS:
+{% for p in patterns %}
+{{ "id=%s [%s] strength=%.2f status=%s :: %s"|format(p.id, p.dimension, p.strength, p.status, p.statement) }}
+{% else %}
+(none yet)
+{% endfor %}

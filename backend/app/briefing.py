@@ -9,7 +9,7 @@ briefing is stored with its context (context_json) for traceability (PLAN.md §4
 import json
 import sqlite3
 
-from . import config, memory, qwen
+from . import config, memory, prompts, qwen
 
 
 def assemble_context(conn: sqlite3.Connection) -> dict:
@@ -40,46 +40,17 @@ def assemble_context(conn: sqlite3.Connection) -> dict:
 
 def _render_packet(ctx: dict) -> str:
     """Render the packet as compact text for the model (never includes raw session notes)."""
-    lines = [f"Overall score: {ctx['overall']}/100",
-             f"Current focus: {ctx['focus'] or 'none yet'}",
-             "", "PATTERNS (strongest first):"]
-    if ctx["patterns"]:
-        for p in ctx["patterns"]:
-            lines.append(f"- [{p['dimension']}] {p['statement']} (seen {p['seen']}x, strength {p['strength']})")
-    else:
-        lines.append("- (none yet - memory is still thin)")
-    lines += ["", "DIMENSION SCORES (0-100, change vs last session):"]
-    for s in ctx["scores"]:
-        d = s["delta"]
-        arrow = "up" if d > 0 else ("down" if d < 0 else "flat")
-        lines.append(f"- {s['dimension']}: {s['score']} ({arrow} {abs(d)})")
-    if ctx["resolved"]:
-        lines += ["", "RESOLVED (fixed weaknesses - wins to celebrate):"]
-        for r in ctx["resolved"]:
-            lines.append(f"- [{r['dimension']}] {r['statement']}")
-    return "\n".join(lines)
-
-
-BRIEFING_SYSTEM = """You are Rally, a tennis coach writing a SHORT pre-session briefing for one
-player, based only on the memory state provided (patterns, scores, trends, resolved weaknesses).
-
-Write 4-6 sentences of spoken-style coaching advice:
-- name the ONE thing to focus on this session (usually the current focus or the strongest pattern),
-- give a concrete on-court adjustment for it,
-- point to a strength to lean on,
-- if a weakness is marked resolved, celebrate it in one line.
-
-Rules:
-- Give ADVICE. Do NOT list or restate the data. No bullet points, no headings.
-- If memory is thin (few/no patterns, scores near 50), say it's early and keep advice general -
-  do not invent specifics.
-- Second person ("you"), encouraging, concrete. No preamble like "Here is your briefing"."""
+    return prompts.render("briefing_user.jinja", ctx=ctx)
 
 
 def generate_briefing(conn: sqlite3.Connection) -> dict:
     """Assemble memory, generate the briefing, store it, and return it with its grounding."""
     ctx = assemble_context(conn)
-    reply = qwen.chat(_render_packet(ctx), system=BRIEFING_SYSTEM, model=config.QWEN_CHAT_MODEL)
+    reply = qwen.chat(
+        _render_packet(ctx),
+        system=prompts.render("briefing_system.jinja"),
+        model=config.QWEN_CHAT_MODEL,
+    )
     content = (reply or "").strip()
     cur = conn.execute(
         "INSERT INTO briefings (content, context_json) VALUES (?, ?)",
