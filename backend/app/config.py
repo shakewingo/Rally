@@ -28,3 +28,6 @@ FADE_FLOOR = 0.25           # strength below this → status 'faded'
 NEW_PATTERN_STRENGTH = 0.5  # a fresh pattern's starting strength
 EWMA_ALPHA = 0.35           # score ← ALPHA × rating + (1 − ALPHA) × score
 FOCUS_MIN_STRENGTH = 0.6    # focus = lowest score with an active pattern ≥ this
+
+# --- Briefing (Day 3) ---
+BRIEFING_TOP_PATTERNS = 8   # top active patterns (by strength) fed to the briefing
