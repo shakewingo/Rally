@@ -109,6 +109,35 @@ def test_extractor_receives_the_note(client, monkeypatch):
     assert NOTE in seen["prompt"]
 
 
+def test_duplicate_note_returns_409_and_stores_nothing(client, fake_qwen_ok):
+    client.post("/api/sessions", json={"note": NOTE, "played_at": "2026-07-05"})
+    resp = client.post("/api/sessions", json={"note": NOTE})
+    assert resp.status_code == 409
+    detail = resp.json()["detail"]
+    assert len(detail["duplicates"]) == 1
+    assert detail["duplicates"][0]["played_at"] == "2026-07-05"
+    assert len(client.get("/api/sessions").json()) == 1  # the duplicate was not stored
+
+
+def test_force_inserts_duplicate(client, fake_qwen_ok):
+    client.post("/api/sessions", json={"note": NOTE})
+    resp = client.post("/api/sessions", json={"note": NOTE, "force": True})
+    assert resp.status_code == 201
+    assert len(client.get("/api/sessions").json()) == 2
+
+
+def test_duplicate_detection_normalizes_whitespace(client, fake_qwen_ok):
+    client.post("/api/sessions", json={"note": NOTE})
+    padded = "   " + NOTE.replace(" ", "   ") + "  "  # same words, different spacing
+    assert client.post("/api/sessions", json={"note": padded}).status_code == 409
+
+
+def test_different_note_is_not_flagged(client, fake_qwen_ok):
+    client.post("/api/sessions", json={"note": NOTE})
+    resp = client.post("/api/sessions", json={"note": "Totally different note about my forehand."})
+    assert resp.status_code == 201
+
+
 @pytest.mark.live
 def test_live_extraction_end_to_end(client):
     """Real Qwen call: a realistic note produces at least one grounded observation."""

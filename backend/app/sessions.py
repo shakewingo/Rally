@@ -11,6 +11,25 @@ from . import ingest
 from .models import Observation
 
 
+def _normalize(text: str) -> str:
+    """Collapse all runs of whitespace so trivial spacing diffs don't hide a duplicate."""
+    return " ".join(text.split())
+
+
+def find_duplicates(conn: sqlite3.Connection, note: str) -> list[dict]:
+    """Existing sessions whose note is an exact (whitespace-normalized) match of `note`.
+
+    Deliberately exact-only — never similarity — so a genuine repeat of the same
+    issue is kept; only an accidental resubmission of identical text is flagged.
+    """
+    target = _normalize(note)
+    return [
+        {"id": r["id"], "played_at": r["played_at"], "created_at": r["created_at"]}
+        for r in conn.execute("SELECT id, played_at, created_at, raw_note FROM sessions")
+        if _normalize(r["raw_note"]) == target
+    ]
+
+
 def log_session(conn: sqlite3.Connection, note: str, played_at: str | None) -> int:
     """Store the note, run extraction, store observations; returns session id."""
     cur = conn.execute(

@@ -7,7 +7,7 @@ built frontend so a single uvicorn process runs the whole product on ECS.
 import sqlite3
 from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, field_validator
@@ -52,6 +52,7 @@ def hello_qwen():
 class SessionIn(BaseModel):
     note: str
     played_at: str | None = None
+    force: bool = False  # set true to log despite an exact-duplicate warning
 
     @field_validator("note")
     @classmethod
@@ -63,7 +64,22 @@ class SessionIn(BaseModel):
 
 @app.post("/api/sessions", status_code=201)
 def create_session(body: SessionIn, conn: sqlite3.Connection = Depends(db.get_db)):
-    """Log a session note; extraction failure still stores the raw note (201)."""
+    """Log a session note; extraction failure still stores the raw note (201).
+
+    An exact-duplicate note (whitespace-normalized) returns 409 with the matching
+    sessions and stores nothing, unless `force` is set — so an accidental resubmit
+    doesn't silently double-count, while a deliberate repeat is one click away.
+    """
+    if not body.force:
+        duplicates = sessions.find_duplicates(conn, body.note)
+        if duplicates:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "message": "This looks identical to a session you already logged.",
+                    "duplicates": duplicates,
+                },
+            )
     session_id = sessions.log_session(conn, body.note, body.played_at)
     return sessions.get_session(conn, session_id)
 
