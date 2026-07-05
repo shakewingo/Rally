@@ -386,3 +386,9 @@ $7,000 cash + $3,000 credits (+ top-10 honorable mentions $500/$500, top-10 blog
 > production agent frameworks (nanobot, Claude Code) — with a structured-ops reflection step
 > so decay is mechanical, memory is replayable, and every briefing is traceable to the
 > observations that produced it.
+
+
+## My Scatchpad
+1. raw session log -> several observations -> consolidate (new/resolved/strengthened) -> updated pattern (active/faded/resolved with decaying in consideration during fading) -> breifing (top-K patterns, scores etc.) -> dashboard (scores, streak, focus)
+2. TODO: simple constraint like exact duplicates should be treated as ineffective observation and not be added in the workflow
+3. TODO: strengthen/faded conflict? 
