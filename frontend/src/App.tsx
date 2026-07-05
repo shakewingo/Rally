@@ -54,6 +54,9 @@ export default function App() {
   const [error, setError] = useState<string | null>(null)
   const [banner, setBanner] = useState<string | null>(null)
   const [briefing, setBriefing] = useState<Briefing | null>(null)
+  const [dupPrompt, setDupPrompt] = useState<
+    { id: number; played_at: string | null; created_at: string }[] | null
+  >(null)
 
   const refresh = () =>
     fetch('/api/sessions')
@@ -66,30 +69,44 @@ export default function App() {
     fetch('/api/briefing').then((r) => r.json()).then(setBriefing).catch(() => {})
   }, [])
 
-  async function submit(e: FormEvent) {
-    e.preventDefault()
-    if (!note.trim() || submitting) return
+  async function logSession(force: boolean) {
+    const resp = await fetch('/api/sessions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ note, played_at: playedAt || null, force }),
+    })
+    if (resp.status === 409) {
+      setDupPrompt((await resp.json()).detail.duplicates)
+      return
+    }
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
+    setNote('')
+    setPlayedAt('')
+    setDupPrompt(null)
+    const cons = await fetch('/api/consolidate', { method: 'POST' })
+    if (cons.ok) setBanner(formatDiff((await cons.json()).diff))
+    const brief = await fetch('/api/briefing', { method: 'POST' })
+    if (brief.ok) setBriefing(await brief.json())
+    await refresh()
+  }
+
+  async function runLog(force: boolean) {
     setSubmitting(true)
     setError(null)
     try {
-      const resp = await fetch('/api/sessions', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ note, played_at: playedAt || null }),
-      })
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
-      setNote('')
-      setPlayedAt('')
-      const cons = await fetch('/api/consolidate', { method: 'POST' })
-      if (cons.ok) setBanner(formatDiff((await cons.json()).diff))
-      const brief = await fetch('/api/briefing', { method: 'POST' })
-      if (brief.ok) setBriefing(await brief.json())
-      await refresh()
+      await logSession(force)
     } catch (e) {
       setError(String(e))
     } finally {
       setSubmitting(false)
     }
+  }
+
+  function submit(e: FormEvent) {
+    e.preventDefault()
+    if (!note.trim() || submitting) return
+    setDupPrompt(null)
+    runLog(false)
   }
 
   return (
@@ -161,6 +178,32 @@ export default function App() {
           </div>
           {error && <p className="text-sm text-red-600 font-mono">{error}</p>}
         </form>
+
+        {dupPrompt && (
+          <div className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900 space-y-2">
+            <p>
+              This looks identical to {dupPrompt.length > 1 ? 'sessions' : 'a session'} you already
+              logged ({dupPrompt.map((d) => d.played_at ?? d.created_at.slice(0, 10)).join(', ')}).
+              Log it anyway?
+            </p>
+            <div className="flex gap-2">
+              <button
+                onClick={() => runLog(true)}
+                disabled={submitting}
+                className="rounded-lg bg-amber-600 px-3 py-1 text-xs font-medium text-white disabled:opacity-40"
+              >
+                Log anyway
+              </button>
+              <button
+                onClick={() => setDupPrompt(null)}
+                disabled={submitting}
+                className="rounded-lg border border-amber-300 px-3 py-1 text-xs text-amber-800"
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        )}
 
         {banner && (
           <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2 text-sm text-emerald-800">
