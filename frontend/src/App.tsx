@@ -17,6 +17,30 @@ function formatDiff(d: Record<string, number>): string {
     : 'Logged. No memory change this time.'
 }
 
+const MAX_MB = 100
+const MAX_SECONDS = 60
+const ALLOWED_EXTS = ['.mp4', '.mov', '.m4v', '.webm']
+
+// Read duration/resolution from the file locally; reject over-limit clips before upload.
+function precheckClip(file: File): Promise<string | null> {
+  return new Promise((resolve) => {
+    const name = file.name.toLowerCase()
+    if (!ALLOWED_EXTS.some((e) => name.endsWith(e))) {
+      return resolve(`Clip must be one of ${ALLOWED_EXTS.join(', ')}.`)
+    }
+    if (file.size > MAX_MB * 1024 * 1024) return resolve(`Clip is larger than ${MAX_MB} MB.`)
+    const el = document.createElement('video')
+    el.preload = 'metadata'
+    el.onloadedmetadata = () => {
+      URL.revokeObjectURL(el.src)
+      if (el.duration > MAX_SECONDS) return resolve(`Clip is longer than ${MAX_SECONDS}s.`)
+      resolve(null)
+    }
+    el.onerror = () => resolve('Could not read this video file.')
+    el.src = URL.createObjectURL(file)
+  })
+}
+
 function BriefingCard({ briefing, onRefresh, busy }: { briefing: Briefing; onRefresh: () => void; busy: boolean }) {
   const g = briefing.grounded_in
   return (
@@ -64,6 +88,10 @@ export default function App() {
   const [briefing, setBriefing] = useState<Briefing | null>(null)
   const [note, setNote] = useState('')
   const [playedAt, setPlayedAt] = useState('')
+  const [mode, setMode] = useState<'text' | 'clip'>('text')
+  const [clipUrl, setClipUrl] = useState('')
+  const [clipFile, setClipFile] = useState<File | null>(null)
+  const [clipError, setClipError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [banner, setBanner] = useState<string | null>(null)
@@ -110,6 +138,42 @@ export default function App() {
     setError(null)
     try {
       await logSession(force)
+    } catch (e) {
+      setError(String(e))
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  async function logClip() {
+    let videoUrl = clipUrl.trim()
+    if (clipFile) {
+      const form = new FormData()
+      form.append('file', clipFile)
+      const up = await fetch('/api/uploads', { method: 'POST', body: form })
+      if (!up.ok) throw new Error((await up.json()).detail ?? `upload failed (HTTP ${up.status})`)
+      videoUrl = (await up.json()).video_url
+    }
+    const resp = await fetch('/api/sessions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ video_url: videoUrl, played_at: playedAt || null }),
+    })
+    if (!resp.ok) throw new Error((await resp.json()).detail ?? `HTTP ${resp.status}`)
+    setClipUrl('')
+    setClipFile(null)
+    const cons = await fetch('/api/consolidate', { method: 'POST' })
+    if (cons.ok) setBanner(formatDiff((await cons.json()).diff))
+    const brief = await fetch('/api/briefing', { method: 'POST' })
+    if (brief.ok) setBriefing(await brief.json())
+    await Promise.all([loadScores(), loadPatterns(), loadSessions()])
+  }
+
+  async function runClip() {
+    setSubmitting(true)
+    setError(null)
+    try {
+      await logClip()
     } catch (e) {
       setError(String(e))
     } finally {
@@ -171,38 +235,109 @@ export default function App() {
 
         {/* Log a session */}
         <section className="card p-6 rise" style={{ animationDelay: '260ms' }}>
-          <form onSubmit={submit} className="space-y-3">
-            <div className="flex items-baseline justify-between">
-              <label className="eyebrow">Log a session</label>
-              {banner && <span className="mono text-[11px]" style={{ color: 'var(--green)' }}>{banner}</span>}
-            </div>
-            <textarea
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-              rows={3}
-              placeholder="Played 2h with Alex. Backhand slice kept sailing long whenever he pushed me deep. Serve felt great — maybe 6 aces."
-              className="w-full rounded-xl p-3.5 text-[14px] leading-relaxed focus:outline-none focus:ring-2"
-              style={{ border: '1px solid var(--line)', background: '#fffdf8' }}
-            />
-            <div className="flex items-center justify-between gap-3">
-              <input
-                type="date"
-                value={playedAt}
-                onChange={(e) => setPlayedAt(e.target.value)}
-                className="mono rounded-lg px-3 py-2 text-[13px]"
-                style={{ border: '1px solid var(--line)', background: '#fffdf8', color: 'var(--muted)' }}
-              />
+          <div className="flex items-center gap-1 mb-3">
+            {(['text', 'clip'] as const).map((m) => (
               <button
-                type="submit"
-                disabled={!note.trim() || submitting}
-                className="rounded-lg px-5 py-2.5 text-[13px] font-semibold text-white transition-opacity disabled:opacity-40"
-                style={{ background: 'var(--ink)' }}
+                key={m}
+                type="button"
+                onClick={() => { setMode(m); setError(null) }}
+                className="mono text-[11px] px-3 py-1 rounded-full"
+                style={mode === m
+                  ? { background: 'var(--ink)', color: '#fff' }
+                  : { border: '1px solid var(--line)', color: 'var(--muted)' }}
               >
-                {submitting ? 'Rally is reading…' : 'Log session'}
+                {m === 'text' ? 'Text note' : 'Video clip'}
               </button>
+            ))}
+          </div>
+
+          {mode === 'text' ? (
+            <form onSubmit={submit} className="space-y-3">
+              <div className="flex items-baseline justify-between">
+                <label className="eyebrow">Log a session</label>
+                {banner && <span className="mono text-[11px]" style={{ color: 'var(--green)' }}>{banner}</span>}
+              </div>
+              <textarea
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                rows={3}
+                placeholder="Played 2h with Alex. Backhand slice kept sailing long whenever he pushed me deep. Serve felt great — maybe 6 aces."
+                className="w-full rounded-xl p-3.5 text-[14px] leading-relaxed focus:outline-none focus:ring-2"
+                style={{ border: '1px solid var(--line)', background: '#fffdf8' }}
+              />
+              <div className="flex items-center justify-between gap-3">
+                <input
+                  type="date"
+                  value={playedAt}
+                  onChange={(e) => setPlayedAt(e.target.value)}
+                  className="mono rounded-lg px-3 py-2 text-[13px]"
+                  style={{ border: '1px solid var(--line)', background: '#fffdf8', color: 'var(--muted)' }}
+                />
+                <button
+                  type="submit"
+                  disabled={!note.trim() || submitting}
+                  className="rounded-lg px-5 py-2.5 text-[13px] font-semibold text-white transition-opacity disabled:opacity-40"
+                  style={{ background: 'var(--ink)' }}
+                >
+                  {submitting ? 'Rally is reading…' : 'Log session'}
+                </button>
+              </div>
+              {error && <p className="mono text-[12px]" style={{ color: 'var(--clay)' }}>{error}</p>}
+            </form>
+          ) : (
+            <div className="space-y-3">
+              <div className="flex items-baseline justify-between">
+                <label className="eyebrow">Log a clip</label>
+                {banner && <span className="mono text-[11px]" style={{ color: 'var(--green)' }}>{banner}</span>}
+              </div>
+              <input
+                type="file"
+                accept="video/*"
+                onChange={async (e) => {
+                  const f = e.target.files?.[0] ?? null
+                  setClipError(null)
+                  if (f) {
+                    const err = await precheckClip(f)
+                    if (err) { setClipError(err); setClipFile(null); return }
+                  }
+                  setClipFile(f)
+                }}
+                className="mono text-[12px]"
+              />
+              <div className="mono text-[11px]" style={{ color: 'var(--faint)' }}>
+                Tennis clip · mp4/mov · ≤ 60s · ≤ 100 MB · 480–2560px · Rally samples ~2 frames/sec
+              </div>
+              <input
+                type="url"
+                value={clipUrl}
+                onChange={(e) => setClipUrl(e.target.value)}
+                placeholder="…or paste a public https://…/clip.mp4 URL"
+                className="w-full rounded-lg px-3 py-2 text-[13px]"
+                style={{ border: '1px solid var(--line)', background: '#fffdf8' }}
+                disabled={!!clipFile}
+              />
+              <div className="flex items-center justify-between gap-3">
+                <input
+                  type="date"
+                  value={playedAt}
+                  onChange={(e) => setPlayedAt(e.target.value)}
+                  className="mono rounded-lg px-3 py-2 text-[13px]"
+                  style={{ border: '1px solid var(--line)', background: '#fffdf8', color: 'var(--muted)' }}
+                />
+                <button
+                  type="button"
+                  onClick={runClip}
+                  disabled={submitting || (!clipFile && !clipUrl.trim())}
+                  className="rounded-lg px-5 py-2.5 text-[13px] font-semibold text-white transition-opacity disabled:opacity-40"
+                  style={{ background: 'var(--ink)' }}
+                >
+                  {submitting ? 'Rally is watching…' : 'Log clip'}
+                </button>
+              </div>
+              {clipError && <p className="mono text-[12px]" style={{ color: 'var(--clay)' }}>{clipError}</p>}
+              {error && <p className="mono text-[12px]" style={{ color: 'var(--clay)' }}>{error}</p>}
             </div>
-            {error && <p className="mono text-[12px]" style={{ color: 'var(--clay)' }}>{error}</p>}
-          </form>
+          )}
 
           {dupPrompt && (
             <div className="mt-3 rounded-xl px-4 py-3 text-[13px]" style={{ border: '1px solid #e3d6b8', background: '#f8f2e2', color: '#6b5d38' }}>
