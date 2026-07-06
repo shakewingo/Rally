@@ -16,6 +16,10 @@ QWEN_BASE_URL = _env("QWEN_BASE_URL", "https://dashscope-intl.aliyuncs.com/compa
 QWEN_CHAT_MODEL = _env("QWEN_CHAT_MODEL", "qwen3.7-plus")
 QWEN_EMBEDDING_MODEL = _env("QWEN_EMBEDDING_MODEL", "text-embedding-v3")
 
+# --- Video ingestion (Day 5) ---
+QWEN_VL_MODEL = _env("QWEN_VL_MODEL", "qwen3-vl-plus")  # duration cap ~1hr; qwen-vl-max caps ~40s
+QWEN_VL_FPS = float(_env("QWEN_VL_FPS", "2.0"))         # frames sampled/sec → drives token cost
+
 DB_PATH = Path(_env("RALLY_DB_PATH", str(Path(__file__).resolve().parent.parent / "rally.db")))
 
 # Built frontend (frontend/dist) — served by FastAPI in production so ECS runs one process.

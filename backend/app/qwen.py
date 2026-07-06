@@ -43,6 +43,41 @@ def chat(
     return completion.choices[0].message.content
 
 
+def _build_vl_messages(
+    prompt: str, video_url: str, *, system: str | None = None, fps: float = 2.0
+) -> list[dict]:
+    """Build a multimodal message list carrying a whole-video content part."""
+    messages: list[dict] = []
+    if system:
+        messages.append({"role": "system", "content": system})
+    messages.append(
+        {
+            "role": "user",
+            "content": [
+                {"type": "video_url", "video_url": {"url": video_url}, "fps": fps},
+                {"type": "text", "text": prompt},
+            ],
+        }
+    )
+    return messages
+
+
+def vl_chat(
+    prompt: str,
+    video_url: str,
+    *,
+    system: str | None = None,
+    model: str | None = None,
+    fps: float = 2.0,
+) -> str:
+    """Single-turn multimodal completion over a video clip; returns the text content."""
+    completion = client().chat.completions.create(
+        model=model or config.QWEN_VL_MODEL,
+        messages=_build_vl_messages(prompt, video_url, system=system, fps=fps),
+    )
+    return completion.choices[0].message.content
+
+
 def embed(texts: list[str], *, model: str | None = None) -> list[list[float]]:
     """Embeddings for retrieval (Day 3)."""
     response = client().embeddings.create(
