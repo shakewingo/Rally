@@ -315,6 +315,23 @@ broken multimodal one.
 - ✅ TDD: last_change/tag, journal-diff, streak, score-delta tests. Fast suite: 70 passing
   (was 54). Frontend builds clean; stack verified serving with matching GET contracts.
 
+**Sun Jul 6 — Day 5 (video ingestion) done:**
+- ✅ `qwen.vl_chat` VL model boundary (`qwen3-vl-plus`, configurable fps); `ingest.extract_video`
+  reuses `parse_observations` verbatim (VL prompt in `prompts/video_extraction_*.jinja`).
+- ✅ `video.py`: URL pre-flight (scheme/ext/HEAD, warn-allow on HEAD failure for presigned URLs)
+  + OSS upload (`upload_clip`, public-read, container-preserving mp4/mov/m4v/webm via
+  `VIDEO_CONTENT_TYPES`).
+- ✅ `sessions._finalize` refactor shared by text + video; `log_video_session` (source='video',
+  raw_note='', media_ref kept on failure); `find_duplicates` scoped to text +
+  `find_duplicate_media` for clips.
+- ✅ API: `SessionIn` exactly-one-of note/video_url; `create_session` video branch (422
+  pre-flight, 409 dup-clip); `POST /api/uploads` (multipart → OSS → `{video_url}`).
+- ✅ Frontend: Text/Clip intake toggle with client-side `<video>.loadedmetadata` size/duration
+  pre-check + upload/URL paths; Journal renders inline `<video>`.
+- ✅ Deploy: OSS/VL env vars shipped to the ECS `.env` via `prep.sh`; `oss2` +
+  `python-multipart` deps added.
+- ✅ Tests: fast suite ~106 passing (VL/HEAD/OSS faked) + one opt-in `-m live` video test.
+
 ## 7. Deliverables checklist (Devpost official rules, verified Jul 3)
 
 **Deadline: Jul 9, 2026, 2:00pm PDT.** Judging Jul 10–31; winners ~Aug 7. MemoryAgent prize:
