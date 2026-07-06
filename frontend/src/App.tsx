@@ -36,7 +36,10 @@ function precheckClip(file: File): Promise<string | null> {
       if (el.duration > MAX_SECONDS) return resolve(`Clip is longer than ${MAX_SECONDS}s.`)
       resolve(null)
     }
-    el.onerror = () => resolve('Could not read this video file.')
+    el.onerror = () => {
+      URL.revokeObjectURL(el.src)
+      resolve('Could not read this video file.')
+    }
     el.src = URL.createObjectURL(file)
   })
 }
@@ -154,14 +157,27 @@ export default function App() {
       if (!up.ok) throw new Error((await up.json()).detail ?? `upload failed (HTTP ${up.status})`)
       videoUrl = (await up.json()).video_url
     }
-    const resp = await fetch('/api/sessions', {
+    let resp = await fetch('/api/sessions', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ video_url: videoUrl, played_at: playedAt || null }),
     })
-    if (!resp.ok) throw new Error((await resp.json()).detail ?? `HTTP ${resp.status}`)
+    if (resp.status === 409) {
+      // clip already logged — force it through (clips have no dup-prompt UI)
+      resp = await fetch('/api/sessions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ video_url: videoUrl, played_at: playedAt || null, force: true }),
+      })
+    }
+    if (!resp.ok) {
+      const body = await resp.json().catch(() => ({}))
+      throw new Error(typeof body.detail === 'string' ? body.detail : (body.detail?.message ?? `HTTP ${resp.status}`))
+    }
     setClipUrl('')
     setClipFile(null)
+    setPlayedAt('')
+    setClipError(null)
     const cons = await fetch('/api/consolidate', { method: 'POST' })
     if (cons.ok) setBanner(formatDiff((await cons.json()).diff))
     const brief = await fetch('/api/briefing', { method: 'POST' })
@@ -172,6 +188,7 @@ export default function App() {
   async function runClip() {
     setSubmitting(true)
     setError(null)
+    setClipError(null)
     try {
       await logClip()
     } catch (e) {
@@ -240,7 +257,7 @@ export default function App() {
               <button
                 key={m}
                 type="button"
-                onClick={() => { setMode(m); setError(null) }}
+                onClick={() => { setMode(m); setError(null); setDupPrompt(null) }}
                 className="mono text-[11px] px-3 py-1 rounded-full"
                 style={mode === m
                   ? { background: 'var(--ink)', color: '#fff' }
