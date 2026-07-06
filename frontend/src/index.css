@@ -1,1 +1,66 @@
+@import url('https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap');
 @import "tailwindcss";
+
+@theme {
+  --font-sans: 'Instrument Sans', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
+}
+
+:root {
+  --paper: #f4efe6;
+  --card: #fbf8f2;
+  --ink: #201d19;
+  --muted: #8a8378;
+  --faint: #b0a99d;
+  --line: #e8e1d5;
+  --green: #3f8a5e;
+  --blue: #3a5fc4;
+  --amber: #9a8757;
+  --clay: #b4674f;
+}
+
+html, body, #root { min-height: 100%; }
+body {
+  background:
+    radial-gradient(1200px 600px at 100% -10%, #faf6ee 0%, transparent 60%),
+    var(--paper);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* --- primitives --- */
+.card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  box-shadow: 0 1px 2px rgba(60, 50, 35, 0.03), 0 8px 24px -18px rgba(60, 50, 35, 0.18);
+}
+.eyebrow {
+  font-family: var(--font-mono);
+  font-weight: 600;
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.mono { font-family: var(--font-mono); }
+
+/* --- staggered page-load reveal --- */
+@keyframes rise {
+  from { opacity: 0; transform: translateY(10px); }
+  to   { opacity: 1; transform: none; }
+}
+.rise { animation: rise 0.55s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
+@keyframes grow-bar { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+.grow-bar { transform-origin: left; animation: grow-bar 0.8s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
+@keyframes draw { from { opacity: 0; } to { opacity: 1; } }
+.radar-draw { animation: draw 1s ease-out 0.2s both; }
+
+.radar-label {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  fill: var(--muted);
+}

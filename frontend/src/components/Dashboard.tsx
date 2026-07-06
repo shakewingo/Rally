@@ -1,0 +1,164 @@
+import type { Dim, Scores } from '../types'
+import { DIM_ORDER, dimLabel } from '../types'
+
+// ---- Radar (custom SVG hexagon; full aesthetic control) ----
+
+const CX = 140
+const CY = 132
+const R = 92
+
+function point(i: number, radius: number): [number, number] {
+  const a = ((-90 + i * 60) * Math.PI) / 180
+  return [CX + radius * Math.cos(a), CY + radius * Math.sin(a)]
+}
+
+function Radar({ dims }: { dims: Dim[] }) {
+  const score = Object.fromEntries(dims.map((d) => [d.dimension, d.score]))
+  const rings = [0.25, 0.5, 0.75, 1].map((lvl) =>
+    DIM_ORDER.map((_, i) => point(i, R * lvl).join(',')).join(' '),
+  )
+  const pts = DIM_ORDER.map((name, i) => point(i, (R * (score[name] ?? 0)) / 100))
+  const poly = pts.map((p) => p.join(',')).join(' ')
+
+  return (
+    <svg viewBox="0 0 280 280" className="w-full max-w-[320px] mx-auto">
+      {rings.map((p, i) => (
+        <polygon key={i} points={p} fill="none" stroke="var(--line)" strokeWidth="1" />
+      ))}
+      {DIM_ORDER.map((_, i) => {
+        const [x, y] = point(i, R)
+        return <line key={i} x1={CX} y1={CY} x2={x} y2={y} stroke="var(--line)" strokeWidth="1" />
+      })}
+      <polygon
+        className="radar-draw"
+        points={poly}
+        fill="rgba(63,138,94,0.14)"
+        stroke="var(--green)"
+        strokeWidth="2"
+        strokeLinejoin="round"
+      />
+      {pts.map((p, i) => (
+        <circle key={i} cx={p[0]} cy={p[1]} r="3" fill="var(--green)" />
+      ))}
+      {DIM_ORDER.map((name, i) => {
+        const [x, y] = point(i, R + 20)
+        return (
+          <text key={name} x={x} y={y} textAnchor="middle" dominantBaseline="middle" className="radar-label">
+            {dimLabel(name)}
+          </text>
+        )
+      })}
+    </svg>
+  )
+}
+
+// ---- Circular progress ring ----
+
+function Ring({ value, size = 58, stroke = 6, color = 'var(--green)', label }: {
+  value: number; size?: number; stroke?: number; color?: string; label?: string
+}) {
+  const r = (size - stroke) / 2
+  const c = 2 * Math.PI * r
+  const pct = Math.max(0, Math.min(1, value / 100))
+  return (
+    <div className="relative shrink-0" style={{ width: size, height: size }}>
+      <svg width={size} height={size}>
+        <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="#ece2d2" strokeWidth={stroke} />
+        <circle
+          cx={size / 2} cy={size / 2} r={r} fill="none" stroke={color} strokeWidth={stroke}
+          strokeLinecap="round" strokeDasharray={`${c * pct} ${c}`}
+          transform={`rotate(-90 ${size / 2} ${size / 2})`}
+        />
+      </svg>
+      <div className="absolute inset-0 flex flex-col items-center justify-center">
+        <span className="text-[15px] font-bold leading-none">{Math.round(value)}</span>
+        {label && <span className="eyebrow mt-[3px]" style={{ fontSize: 7 }}>{label}</span>}
+      </div>
+    </div>
+  )
+}
+
+// ---- Dimension row ----
+
+function barColor(score: number): string {
+  if (score >= 60) return 'var(--green)'
+  if (score >= 45) return 'var(--amber)'
+  return 'var(--clay)'
+}
+function deltaColor(delta: number): string {
+  if (delta > 0) return 'var(--green)'
+  if (delta < 0) return 'var(--clay)'
+  return 'var(--faint)'
+}
+function deltaStr(delta: number): string {
+  if (delta > 0) return `+${delta}`
+  if (delta < 0) return `${delta}`
+  return '·'
+}
+
+function DimRow({ d }: { d: Dim }) {
+  return (
+    <div className="flex items-center gap-3">
+      <div className="w-16 text-[13px]">{dimLabel(d.dimension)}</div>
+      <div className="flex-1 h-2 rounded-full overflow-hidden" style={{ background: '#efe8dc' }}>
+        <div
+          className="h-full rounded-full grow-bar"
+          style={{ width: `${d.score}%`, background: barColor(d.score) }}
+        />
+      </div>
+      <div className="w-14 text-right mono text-[13px] tabular-nums">
+        {d.score}
+        <span className="ml-1 text-[11px]" style={{ color: deltaColor(d.delta) }}>{deltaStr(d.delta)}</span>
+      </div>
+    </div>
+  )
+}
+
+// ---- Dashboard ----
+
+export default function Dashboard({ scores }: { scores: Scores }) {
+  return (
+    <section className="grid gap-4 lg:grid-cols-2">
+      <div className="card p-6 rise" style={{ animationDelay: '40ms' }}>
+        <div className="flex items-start justify-between">
+          <div>
+            <div className="eyebrow">Report card</div>
+            <h2 className="text-[17px] font-bold mt-1 leading-tight">Your game at a glance</h2>
+            <p className="text-xs mt-0.5" style={{ color: 'var(--muted)' }}>six dimensions, scored 0–100</p>
+          </div>
+          <Ring value={scores.overall} size={62} label="overall" />
+        </div>
+        <Radar dims={scores.dimensions} />
+      </div>
+
+      <div className="card p-6 flex flex-col rise" style={{ animationDelay: '120ms' }}>
+        <div className="flex items-start justify-between">
+          <div className="eyebrow">Dimensions</div>
+          <div className="text-right">
+            <div className="eyebrow">Streak</div>
+            <div className="mt-1 flex items-baseline gap-1 justify-end">
+              <span className="text-2xl font-bold leading-none">{scores.streak}</span>
+              <span className="text-xs" style={{ color: 'var(--muted)' }}>wk</span>
+            </div>
+          </div>
+        </div>
+
+        <div className="mt-5 space-y-3 flex-1">
+          {scores.dimensions.map((d) => (
+            <DimRow key={d.dimension} d={d} />
+          ))}
+        </div>
+
+        <div className="mt-5 pt-4" style={{ borderTop: '1px solid var(--line)' }}>
+          <div className="eyebrow" style={{ color: 'var(--blue)' }}>Current focus</div>
+          <div className="text-[15px] font-semibold mt-1">
+            {scores.focus ? dimLabel(scores.focus) : 'Building a read on your game…'}
+          </div>
+          <div className="text-xs mt-0.5" style={{ color: 'var(--muted)' }}>
+            lowest dimension with a strong, confirmed pattern
+          </div>
+        </div>
+      </div>
+    </section>
+  )
+}

@@ -1,39 +1,10 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
-
-// Day 1: log a session note -> Rally extracts observations (the "journal" tier).
-// Dashboard / scouting report arrive on Days 2-4.
-
-interface Observation {
-  id: number
-  stroke: string
-  situation: string | null
-  outcome: string | null
-  error_pattern: string | null
-  confidence: number
-  source_ref: string | null
-}
-
-interface Session {
-  id: number
-  created_at: string
-  played_at: string | null
-  raw_note: string
-  status: 'pending' | 'ingested' | 'failed'
-  error: string | null
-  observations: Observation[]
-}
-
-interface Briefing {
-  briefing_id: number
-  content: string
-  grounded_in: {
-    focus: string | null
-    scores: { dimension: string; score: number; delta: number }[]
-    patterns: { statement: string; dimension: string; seen: number; strength: number }[]
-  }
-  created_at?: string
-}
+import type { Briefing, Pattern, Scores, Session } from './types'
+import { dimLabel } from './types'
+import Dashboard from './components/Dashboard'
+import ScoutReport from './components/ScoutReport'
+import Journal from './components/Journal'
 
 function formatDiff(d: Record<string, number>): string {
   const parts: string[] = []
@@ -42,31 +13,69 @@ function formatDiff(d: Record<string, number>): string {
   if (d.faded) parts.push(`${d.faded} fading`)
   if (d.resolved) parts.push(`✓ ${d.resolved} improved`)
   return parts.length
-    ? `Rally updated its notes: ${parts.join(' · ')}`
-    : 'Rally updated its notes: no new patterns yet'
+    ? `Rally updated its notes — ${parts.join(' · ')}`
+    : 'Logged. No memory change this time.'
+}
+
+function BriefingCard({ briefing }: { briefing: Briefing }) {
+  const g = briefing.grounded_in
+  return (
+    <section
+      className="card p-6 rise"
+      style={{ animationDelay: '180ms', background: 'linear-gradient(180deg,#f0f6f1,#fbf8f2 60%)', borderColor: '#d9e7dd' }}
+    >
+      <div className="eyebrow" style={{ color: 'var(--green)' }}>Before your next session</div>
+      <p className="text-[15px] leading-relaxed mt-2 whitespace-pre-wrap">{briefing.content}</p>
+      <div className="flex flex-wrap gap-2 mt-4">
+        {g.focus && (
+          <span className="mono text-[11px] font-semibold text-white px-2.5 py-1 rounded-full" style={{ background: 'var(--green)' }}>
+            focus: {dimLabel(g.focus)}
+          </span>
+        )}
+        {g.patterns.slice(0, 2).map((p, i) => (
+          <span key={`p${i}`} className="mono text-[11px] px-2.5 py-1 rounded-full" style={{ background: '#fff', border: '1px solid #d9e7dd', color: '#3f8a5e' }}>
+            {dimLabel(p.dimension)} ×{p.seen}
+          </span>
+        ))}
+        {g.scores
+          .filter((s) => s.delta !== 0)
+          .sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta))
+          .slice(0, 3)
+          .map((s) => (
+            <span key={s.dimension} className="mono text-[11px] px-2.5 py-1 rounded-full" style={{ background: '#fff', border: '1px solid var(--line)', color: 'var(--muted)' }}>
+              {dimLabel(s.dimension)} {s.score}
+              {s.delta > 0 ? '↑' : '↓'}
+            </span>
+          ))}
+      </div>
+    </section>
+  )
 }
 
 export default function App() {
-  const [sessionsList, setSessionsList] = useState<Session[]>([])
+  const [scores, setScores] = useState<Scores | null>(null)
+  const [patterns, setPatterns] = useState<Pattern[]>([])
+  const [sessions, setSessions] = useState<Session[]>([])
+  const [briefing, setBriefing] = useState<Briefing | null>(null)
   const [note, setNote] = useState('')
   const [playedAt, setPlayedAt] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [banner, setBanner] = useState<string | null>(null)
-  const [briefing, setBriefing] = useState<Briefing | null>(null)
   const [dupPrompt, setDupPrompt] = useState<
     { id: number; played_at: string | null; created_at: string }[] | null
   >(null)
 
-  const refresh = () =>
-    fetch('/api/sessions')
-      .then((r) => r.json())
-      .then(setSessionsList)
-      .catch((e) => setError(String(e)))
+  const loadScores = () => fetch('/api/scores').then((r) => r.json()).then(setScores).catch(() => {})
+  const loadPatterns = () => fetch('/api/patterns').then((r) => r.json()).then(setPatterns).catch(() => {})
+  const loadSessions = () => fetch('/api/sessions').then((r) => r.json()).then(setSessions).catch(() => {})
+  const loadBriefing = () => fetch('/api/briefing').then((r) => r.json()).then(setBriefing).catch(() => {})
 
   useEffect(() => {
-    refresh()
-    fetch('/api/briefing').then((r) => r.json()).then(setBriefing).catch(() => {})
+    loadScores()
+    loadPatterns()
+    loadSessions()
+    loadBriefing()
   }, [])
 
   async function logSession(force: boolean) {
@@ -87,7 +96,7 @@ export default function App() {
     if (cons.ok) setBanner(formatDiff((await cons.json()).diff))
     const brief = await fetch('/api/briefing', { method: 'POST' })
     if (brief.ok) setBriefing(await brief.json())
-    await refresh()
+    await Promise.all([loadScores(), loadPatterns(), loadSessions()])
   }
 
   async function runLog(force: boolean) {
@@ -110,152 +119,91 @@ export default function App() {
   }
 
   return (
-    <main className="min-h-screen bg-stone-50 text-stone-900 p-6">
-      <div className="mx-auto w-full max-w-2xl space-y-8">
-        <header>
-          <h1 className="text-3xl font-semibold tracking-tight">Rally</h1>
-          <p className="text-stone-500 mt-1">Your AI tennis memory coach</p>
+    <main className="min-h-screen px-5 py-10">
+      <div className="mx-auto w-full max-w-5xl space-y-4">
+        <header className="rise flex items-end justify-between">
+          <div>
+            <h1 className="text-[26px] font-bold tracking-tight leading-none">Rally</h1>
+            <p className="text-sm mt-1.5" style={{ color: 'var(--muted)' }}>Your tennis game, remembered.</p>
+          </div>
+          <div className="eyebrow hidden sm:block">memory-first coach</div>
         </header>
 
-        {briefing && (
-          <section className="rounded-xl border border-emerald-200 bg-emerald-50 p-5 space-y-3">
-            <h2 className="text-xs font-medium uppercase tracking-wide text-emerald-700">
-              Before your next session
-            </h2>
-            <p className="text-sm leading-relaxed text-stone-800 whitespace-pre-wrap">
-              {briefing.content}
-            </p>
-            <div className="flex flex-wrap gap-2">
-              {briefing.grounded_in.focus && (
-                <span className="rounded-full bg-emerald-600 text-white px-2 py-0.5 text-xs">
-                  focus: {briefing.grounded_in.focus}
-                </span>
-              )}
-              {briefing.grounded_in.patterns.slice(0, 2).map((p, i) => (
-                <span key={`p${i}`} className="rounded-full bg-white border border-emerald-300 px-2 py-0.5 text-xs text-emerald-800">
-                  {p.dimension} ×{p.seen}
-                </span>
-              ))}
-              {briefing.grounded_in.scores
-                .filter((s) => s.delta !== 0)
-                .sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta))
-                .slice(0, 3)
-                .map((s) => (
-                  <span key={s.dimension} className="rounded-full bg-white border border-emerald-300 px-2 py-0.5 text-xs text-stone-700">
-                    {s.dimension} {s.score}
-                    {s.delta > 0 ? '↑' : '↓'}
-                  </span>
-                ))}
-            </div>
-          </section>
-        )}
+        {scores && <Dashboard scores={scores} />}
 
-        <form onSubmit={submit} className="rounded-xl border border-stone-200 bg-white p-5 shadow-sm space-y-3">
-          <label className="block text-sm font-medium uppercase tracking-wide text-stone-400">
-            How did today's session go?
-          </label>
-          <textarea
-            value={note}
-            onChange={(e) => setNote(e.target.value)}
-            rows={4}
-            placeholder="Played 2h with Alex. Backhand slice kept sailing long whenever he pushed me deep. Serve felt great — maybe 6 aces."
-            className="w-full rounded-lg border border-stone-200 p-3 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
-          />
-          <div className="flex items-center justify-between gap-3">
-            <input
-              type="date"
-              value={playedAt}
-              onChange={(e) => setPlayedAt(e.target.value)}
-              className="rounded-lg border border-stone-200 p-2 text-sm text-stone-600"
+        {briefing && <BriefingCard briefing={briefing} />}
+
+        {/* Log a session */}
+        <section className="card p-6 rise" style={{ animationDelay: '260ms' }}>
+          <form onSubmit={submit} className="space-y-3">
+            <div className="flex items-baseline justify-between">
+              <label className="eyebrow">Log a session</label>
+              {banner && <span className="mono text-[11px]" style={{ color: 'var(--green)' }}>{banner}</span>}
+            </div>
+            <textarea
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              rows={3}
+              placeholder="Played 2h with Alex. Backhand slice kept sailing long whenever he pushed me deep. Serve felt great — maybe 6 aces."
+              className="w-full rounded-xl p-3.5 text-[14px] leading-relaxed focus:outline-none focus:ring-2"
+              style={{ border: '1px solid var(--line)', background: '#fffdf8' }}
             />
-            <button
-              type="submit"
-              disabled={!note.trim() || submitting}
-              className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-40"
-            >
-              {submitting ? 'Rally is reading…' : 'Log session'}
-            </button>
-          </div>
-          {error && <p className="text-sm text-red-600 font-mono">{error}</p>}
-        </form>
-
-        {dupPrompt && (
-          <div className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900 space-y-2">
-            <p>
-              This looks identical to {dupPrompt.length > 1 ? 'sessions' : 'a session'} you already
-              logged ({dupPrompt.map((d) => d.played_at ?? d.created_at.slice(0, 10)).join(', ')}).
-              Log it anyway?
-            </p>
-            <div className="flex gap-2">
+            <div className="flex items-center justify-between gap-3">
+              <input
+                type="date"
+                value={playedAt}
+                onChange={(e) => setPlayedAt(e.target.value)}
+                className="mono rounded-lg px-3 py-2 text-[13px]"
+                style={{ border: '1px solid var(--line)', background: '#fffdf8', color: 'var(--muted)' }}
+              />
               <button
-                onClick={() => runLog(true)}
-                disabled={submitting}
-                className="rounded-lg bg-amber-600 px-3 py-1 text-xs font-medium text-white disabled:opacity-40"
+                type="submit"
+                disabled={!note.trim() || submitting}
+                className="rounded-lg px-5 py-2.5 text-[13px] font-semibold text-white transition-opacity disabled:opacity-40"
+                style={{ background: 'var(--ink)' }}
               >
-                Log anyway
-              </button>
-              <button
-                onClick={() => setDupPrompt(null)}
-                disabled={submitting}
-                className="rounded-lg border border-amber-300 px-3 py-1 text-xs text-amber-800"
-              >
-                Dismiss
+                {submitting ? 'Rally is reading…' : 'Log session'}
               </button>
             </div>
-          </div>
-        )}
+            {error && <p className="mono text-[12px]" style={{ color: 'var(--clay)' }}>{error}</p>}
+          </form>
 
-        {banner && (
-          <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2 text-sm text-emerald-800">
-            {banner}
-          </div>
-        )}
-
-        <section className="space-y-4">
-          <h2 className="text-sm font-medium uppercase tracking-wide text-stone-400">
-            Journal {sessionsList.length > 0 && `· ${sessionsList.length} sessions`}
-          </h2>
-          {sessionsList.length === 0 && (
-            <p className="text-sm text-stone-400">No sessions yet — log your first one above.</p>
-          )}
-          {sessionsList.map((s) => (
-            <article key={s.id} className="rounded-xl border border-stone-200 bg-white p-5 shadow-sm space-y-3">
-              <div className="flex items-baseline justify-between">
-                <time className="text-xs text-stone-400">
-                  {s.played_at ?? s.created_at.slice(0, 10)}
-                </time>
-                {s.status === 'failed' && (
-                  <span className="text-xs rounded-full bg-amber-100 text-amber-700 px-2 py-0.5">
-                    saved — analysis pending
-                  </span>
-                )}
+          {dupPrompt && (
+            <div className="mt-3 rounded-xl px-4 py-3 text-[13px]" style={{ border: '1px solid #e3d6b8', background: '#f8f2e2', color: '#6b5d38' }}>
+              <p>
+                This looks identical to {dupPrompt.length > 1 ? 'sessions' : 'a session'} you already logged (
+                {dupPrompt.map((d) => d.played_at ?? d.created_at.slice(0, 10)).join(', ')}). Log it anyway?
+              </p>
+              <div className="flex gap-2 mt-2.5">
+                <button
+                  onClick={() => runLog(true)}
+                  disabled={submitting}
+                  className="rounded-lg px-3 py-1.5 text-[12px] font-semibold text-white disabled:opacity-40"
+                  style={{ background: '#9a8757' }}
+                >
+                  Log anyway
+                </button>
+                <button
+                  onClick={() => setDupPrompt(null)}
+                  disabled={submitting}
+                  className="rounded-lg px-3 py-1.5 text-[12px]"
+                  style={{ border: '1px solid #e3d6b8', color: '#6b5d38' }}
+                >
+                  Dismiss
+                </button>
               </div>
-              <p className="text-sm leading-relaxed whitespace-pre-wrap">{s.raw_note}</p>
-              {s.observations.length > 0 && (
-                <div>
-                  <p className="text-xs font-medium uppercase tracking-wide text-stone-400 mb-2">
-                    What Rally noticed
-                  </p>
-                  <ul className="flex flex-wrap gap-2">
-                    {s.observations.map((o) => (
-                      <li
-                        key={o.id}
-                        title={o.source_ref ?? undefined}
-                        className="rounded-full border border-stone-200 bg-stone-50 px-3 py-1 text-xs"
-                      >
-                        <span className="font-medium text-emerald-700">{o.stroke}</span>
-                        {o.outcome && <span className="text-stone-600"> · {o.outcome}</span>}
-                        {o.error_pattern && (
-                          <span className="text-amber-700"> · {o.error_pattern}</span>
-                        )}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-            </article>
-          ))}
+            </div>
+          )}
         </section>
+
+        <section className="grid gap-4 lg:grid-cols-2 items-start">
+          <ScoutReport patterns={patterns} />
+          <Journal sessions={sessions} />
+        </section>
+
+        <footer className="pt-2 pb-6 text-center">
+          <span className="eyebrow">Rally · session 1 gives generic tips · session 8 knows your game</span>
+        </footer>
       </div>
     </main>
   )
