@@ -5,6 +5,7 @@ failure never loses the note: the row stays with status='failed' and zero
 observations, ready for a later retry (nanobot raw-fallback pattern).
 """
 
+import json
 import sqlite3
 
 from . import ingest
@@ -75,29 +76,47 @@ def _insert_observations(
     )
 
 
+def _consolidation_for(conn: sqlite3.Connection, session_id: int) -> dict | None:
+    """The diff of the consolidation run that consumed this session (cursor_end), or None.
+
+    Consolidation runs per session in normal use, so the run whose cursor_end equals a
+    session's id is the one that turned that session's observations into memory changes.
+    """
+    row = conn.execute(
+        "SELECT ops_json FROM consolidation_runs WHERE cursor_end=? AND status='ok' "
+        "ORDER BY id DESC LIMIT 1",
+        (session_id,),
+    ).fetchone()
+    if row is None:
+        return None
+    try:
+        diff = json.loads(row["ops_json"])
+    except (json.JSONDecodeError, TypeError):
+        return None
+    return diff or None  # a run that stored an empty payload reads as "no change"
+
+
+def _hydrate(conn: sqlite3.Connection, session: dict) -> dict:
+    session["observations"] = [
+        dict(o)
+        for o in conn.execute(
+            "SELECT * FROM observations WHERE session_id=? ORDER BY id", (session["id"],)
+        )
+    ]
+    session["consolidation"] = _consolidation_for(conn, session["id"])
+    return session
+
+
 def get_session(conn: sqlite3.Connection, session_id: int) -> dict | None:
     row = conn.execute("SELECT * FROM sessions WHERE id=?", (session_id,)).fetchone()
     if row is None:
         return None
-    session = dict(row)
-    session["observations"] = [
-        dict(o)
-        for o in conn.execute(
-            "SELECT * FROM observations WHERE session_id=? ORDER BY id", (session_id,)
-        )
-    ]
-    return session
+    return _hydrate(conn, dict(row))
 
 
 def list_sessions(conn: sqlite3.Connection) -> list[dict]:
-    """Journal view: all sessions newest-first, each with its observations."""
-    sessions = [dict(row) for row in conn.execute("SELECT * FROM sessions ORDER BY id DESC")]
-    for session in sessions:
-        session["observations"] = [
-            dict(o)
-            for o in conn.execute(
-                "SELECT * FROM observations WHERE session_id=? ORDER BY id",
-                (session["id"],),
-            )
-        ]
-    return sessions
+    """Journal view: all sessions newest-first, each with observations + its consolidation diff."""
+    return [
+        _hydrate(conn, dict(row))
+        for row in conn.execute("SELECT * FROM sessions ORDER BY id DESC")
+    ]

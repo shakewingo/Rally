@@ -92,6 +92,22 @@ def test_strengthen_across_two_sessions(client, monkeypatch):
     assert pat["seen"] == 2         # evidence from both sessions
 
 
+def test_journal_session_carries_consolidation_diff(client, monkeypatch):
+    monkeypatch.setattr(qwen, "chat", _fake_chat_obs)
+    client.post("/api/sessions", json={"note": "backhand slice long"})
+    monkeypatch.setattr(qwen, "chat", _fake_chat_new)
+    client.post("/api/consolidate")
+    journal = client.get("/api/sessions").json()
+    assert journal[0]["consolidation"]["new"] == 1
+
+
+def test_journal_session_without_consolidation_is_null(client, monkeypatch):
+    monkeypatch.setattr(qwen, "chat", _fake_chat_obs)
+    client.post("/api/sessions", json={"note": "not consolidated yet"})
+    journal = client.get("/api/sessions").json()
+    assert journal[0]["consolidation"] is None
+
+
 def test_patterns_include_faded_flag(client):
     conn = db.connect()
     conn.execute("INSERT INTO patterns (statement,dimension,strength,status) VALUES ('old','serve',0.1,'faded')")
