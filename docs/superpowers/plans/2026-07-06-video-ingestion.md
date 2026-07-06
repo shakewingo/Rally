@@ -163,7 +163,7 @@ Return ONLY a JSON array (no prose, no markdown fences). Each element:
     "situation": short context like "under pressure" or "second serve", or null,
     "outcome": what happens in the clip, or null,
     "error_pattern": the recurring mistake the clip shows, or null,
-    "confidence": 0.0-1.0, how clearly the clip supports this observation,
+    "confidence": 0.0-1.0, how clearly the clip supports this observation including exact time range,
     "source_ref": the timecode range this came from, like "00:12-00:18"}
 
 Rules:
@@ -278,7 +278,9 @@ In `backend/app/config.py`, after the VL config from Task 1, add:
 
 ```python
 # Video constraints — hard = reject; soft = demo guardrail (VL API enforces the rest).
-VIDEO_ALLOWED_EXTS = (".mp4",)  # the one format the docs confirm this pass
+VIDEO_ALLOWED_EXTS = (".mp4", ".mov", ".m4v", ".webm")  # common containers Qwen-VL accepts
+VIDEO_CONTENT_TYPES = {".mp4": "video/mp4", ".mov": "video/quicktime",
+                       ".m4v": "video/x-m4v", ".webm": "video/webm"}  # for OSS put + playback
 VIDEO_MAX_MB = 100              # hard: exact on upload; HEAD Content-Length on URL
 VIDEO_MAX_SECONDS = 60          # within qwen3-vl-plus's range; caps cost/latency (client-checked)
 VIDEO_MIN_DIM = 480             # resolution sweet-spot floor (soft, client-hinted)
@@ -314,10 +316,16 @@ def test_non_http_scheme_rejected(monkeypatch):
         video.check_video_url("ftp://cdn.example.com/swing.mp4")
 
 
-def test_non_mp4_extension_rejected(monkeypatch):
+def test_mov_extension_passes(monkeypatch):
+    # A .mov clip (case-insensitive, with a presigned query string) is accepted.
+    monkeypatch.setattr(video, "_head", _head_ok(**{"content-type": "video/quicktime"}))
+    video.check_video_url("https://rally-clips.oss-cn-hangzhou.aliyuncs.com/demo.MOV?Signature=abc")
+
+
+def test_unsupported_extension_rejected(monkeypatch):
     monkeypatch.setattr(video, "_head", _head_ok())
     with pytest.raises(video.VideoConstraintError):
-        video.check_video_url("https://cdn.example.com/swing.mov")
+        video.check_video_url("https://cdn.example.com/swing.avi")
 
 
 def test_non_video_content_type_rejected(monkeypatch):
@@ -338,13 +346,14 @@ def test_missing_headers_warn_allow(monkeypatch):
     video.check_video_url("https://cdn.example.com/swing.mp4")  # no raise
 
 
-def test_unreachable_url_rejected(monkeypatch):
+def test_head_failure_warn_allows(monkeypatch):
+    # Presigned OSS URLs are signed for GET → HEAD 403s. A HEAD failure must NOT
+    # reject the clip (the VL call + raw-fallback is the real safety net).
     def boom(url):
-        raise OSError("connection refused")
+        raise OSError("403 SignatureDoesNotMatch")
 
     monkeypatch.setattr(video, "_head", boom)
-    with pytest.raises(video.VideoConstraintError):
-        video.check_video_url("https://cdn.example.com/swing.mp4")
+    video.check_video_url("https://cdn.example.com/swing.mp4?Signature=abc")  # no raise
 ```
 
 - [ ] **Step 3: Run test to verify it fails**
@@ -382,21 +391,27 @@ def _head(url: str) -> dict[str, str]:
 
 
 def check_video_url(url: str) -> None:
-    """Pre-flight a public clip URL. Raise VideoConstraintError on a hard failure.
+    """Pre-flight a clip URL. Raise VideoConstraintError on a hard failure.
 
-    Checks scheme (http/https), .mp4 extension, and — via one HEAD request —
-    Content-Type (video/*) and Content-Length (<= VIDEO_MAX_MB when present).
-    Duration/resolution can't be read from a link; the VL API enforces those.
+    Hard-checks the cheap local things: scheme (http/https) and a supported
+    extension (VIDEO_ALLOWED_EXTS; the query string of a presigned URL is
+    ignored). Then best-effort a single HEAD to catch an obvious non-video or
+    oversize object — but a HEAD *failure* is warn-allowed, because presigned
+    OSS URLs are signed for GET and reject HEAD (403). Duration/resolution can't
+    be read from a link; the VL API enforces those, and raw-fallback catches a
+    bad clip. So the HEAD is a courtesy, never the gatekeeper.
     """
     parsed = urlparse(url)
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         raise VideoConstraintError("Clip URL must be a public http(s) link.")
     if PurePosixPath(parsed.path).suffix.lower() not in config.VIDEO_ALLOWED_EXTS:
-        raise VideoConstraintError("Clip must be an .mp4 file.")
+        raise VideoConstraintError(
+            f"Clip must be one of {', '.join(config.VIDEO_ALLOWED_EXTS)}."
+        )
     try:
         headers = _head(url)
-    except Exception as e:
-        raise VideoConstraintError(f"Couldn't reach the clip URL: {e}") from e
+    except Exception:
+        return  # HEAD unsupported/blocked (e.g. GET-presigned URL) → let the VL call decide
     ctype = headers.get("content-type", "")
     if ctype and not ctype.startswith("video/"):
         raise VideoConstraintError(f"URL is not a video (Content-Type: {ctype}).")
@@ -408,7 +423,7 @@ def check_video_url(url: str) -> None:
 - [ ] **Step 5: Run test to verify it passes**
 
 Run: `cd backend && uv run pytest tests/test_video.py -v`
-Expected: PASS (7 tests).
+Expected: PASS (8 tests).
 
 - [ ] **Step 6: Commit**
 
@@ -796,9 +811,9 @@ OSS_ACCESS_KEY_SECRET = os.getenv("OSS_ACCESS_KEY_SECRET")
 Add to `backend/tests/test_video.py`:
 
 ```python
-def test_check_upload_rejects_non_mp4():
+def test_check_upload_rejects_unsupported_ext():
     with pytest.raises(video.VideoConstraintError):
-        video.check_upload(b"data", "swing.mov")
+        video.check_upload(b"data", "swing.avi")
 
 
 def test_check_upload_rejects_oversize():
@@ -807,23 +822,39 @@ def test_check_upload_rejects_oversize():
         video.check_upload(big, "swing.mp4")
 
 
+class _FakeBucket:
+    def __init__(self):
+        self.puts = {}
+
+    def put_object(self, key, data, headers=None):
+        self.puts["key"] = key
+        self.puts["headers"] = headers
+
+
 def test_upload_clip_puts_public_mp4_and_returns_url(monkeypatch):
-    puts = {}
-
-    class FakeBucket:
-        def put_object(self, key, data, headers=None):
-            puts["key"] = key
-            puts["headers"] = headers
-
-    monkeypatch.setattr(config, "OSS_ENDPOINT", "https://oss-ap-southeast-1.aliyuncs.com")
+    bucket = _FakeBucket()
+    monkeypatch.setattr(config, "OSS_ENDPOINT", "https://oss-cn-hangzhou.aliyuncs.com")
     monkeypatch.setattr(config, "OSS_BUCKET", "rally-clips")
-    monkeypatch.setattr(video, "_bucket", lambda: FakeBucket())
+    monkeypatch.setattr(video, "_bucket", lambda: bucket)
 
     url = video.upload_clip(b"\x00\x01mp4bytes", "swing.mp4")
-    assert puts["key"].startswith("clips/") and puts["key"].endswith(".mp4")
-    assert puts["headers"]["Content-Type"] == "video/mp4"
-    assert puts["headers"]["x-oss-object-acl"] == "public-read"
-    assert url == f"https://rally-clips.oss-ap-southeast-1.aliyuncs.com/{puts['key']}"
+    assert bucket.puts["key"].startswith("clips/") and bucket.puts["key"].endswith(".mp4")
+    assert bucket.puts["headers"]["Content-Type"] == "video/mp4"
+    assert bucket.puts["headers"]["x-oss-object-acl"] == "public-read"
+    assert url == f"https://rally-clips.oss-cn-hangzhou.aliyuncs.com/{bucket.puts['key']}"
+
+
+def test_upload_clip_preserves_mov_container(monkeypatch):
+    # A .mov upload keeps its extension + gets the right Content-Type (not forced to mp4).
+    bucket = _FakeBucket()
+    monkeypatch.setattr(config, "OSS_ENDPOINT", "https://oss-cn-hangzhou.aliyuncs.com")
+    monkeypatch.setattr(config, "OSS_BUCKET", "rally-clips")
+    monkeypatch.setattr(video, "_bucket", lambda: bucket)
+
+    url = video.upload_clip(b"movbytes", "tennis_demo.MOV")
+    assert bucket.puts["key"].endswith(".mov")
+    assert bucket.puts["headers"]["Content-Type"] == "video/quicktime"
+    assert url.endswith(bucket.puts["key"])
 
 
 def test_upload_clip_rejects_bad_type_before_oss(monkeypatch):
@@ -832,7 +863,7 @@ def test_upload_clip_rejects_bad_type_before_oss(monkeypatch):
 
     monkeypatch.setattr(video, "_bucket", fail)
     with pytest.raises(video.VideoConstraintError):
-        video.upload_clip(b"data", "swing.mov")
+        video.upload_clip(b"data", "swing.avi")
 ```
 
 Create `backend/tests/test_uploads_api.py`:
@@ -884,7 +915,7 @@ In `backend/app/video.py`, add `import uuid` at the top (next to the other stdli
 def check_upload(data: bytes, filename: str) -> None:
     """Validate uploaded bytes before spending an OSS put. Raise VideoConstraintError."""
     if PurePosixPath(filename).suffix.lower() not in config.VIDEO_ALLOWED_EXTS:
-        raise VideoConstraintError("Clip must be an .mp4 file.")
+        raise VideoConstraintError(f"Clip must be one of {', '.join(config.VIDEO_ALLOWED_EXTS)}.")
     if len(data) > config.VIDEO_MAX_MB * 1024 * 1024:
         raise VideoConstraintError(f"Clip is larger than {config.VIDEO_MAX_MB} MB.")
 
@@ -902,11 +933,17 @@ def _bucket():
 
 
 def upload_clip(data: bytes, filename: str) -> str:
-    """Put the clip to OSS (public-read) and return its stable public URL."""
+    """Put the clip to OSS (public-read) and return its stable public URL.
+
+    The original container is preserved (a .mov stays a .mov) so both browser
+    playback and the VL fetch get the right Content-Type.
+    """
     check_upload(data, filename)
-    key = f"clips/{uuid.uuid4().hex}.mp4"
+    ext = PurePosixPath(filename).suffix.lower()
+    key = f"clips/{uuid.uuid4().hex}{ext}"
+    content_type = config.VIDEO_CONTENT_TYPES.get(ext, "application/octet-stream")
     _bucket().put_object(
-        key, data, headers={"Content-Type": "video/mp4", "x-oss-object-acl": "public-read"}
+        key, data, headers={"Content-Type": content_type, "x-oss-object-acl": "public-read"}
     )
     host = config.OSS_ENDPOINT.split("://", 1)[-1]  # strip scheme
     return f"https://{config.OSS_BUCKET}.{host}/{key}"
@@ -1040,11 +1077,15 @@ Add this module-level helper above `export default function App()` (mirrors the 
 ```tsx
 const MAX_MB = 100
 const MAX_SECONDS = 60
+const ALLOWED_EXTS = ['.mp4', '.mov', '.m4v', '.webm']
 
 // Read duration/resolution from the file locally; reject over-limit clips before upload.
 function precheckClip(file: File): Promise<string | null> {
   return new Promise((resolve) => {
-    if (!file.name.toLowerCase().endsWith('.mp4')) return resolve('Clip must be an .mp4 file.')
+    const name = file.name.toLowerCase()
+    if (!ALLOWED_EXTS.some((e) => name.endsWith(e))) {
+      return resolve(`Clip must be one of ${ALLOWED_EXTS.join(', ')}.`)
+    }
     if (file.size > MAX_MB * 1024 * 1024) return resolve(`Clip is larger than ${MAX_MB} MB.`)
     const el = document.createElement('video')
     el.preload = 'metadata'
@@ -1167,7 +1208,7 @@ In `App.tsx`, replace the `<form onSubmit={submit} ...>` element (the whole form
               </div>
               <input
                 type="file"
-                accept="video/mp4"
+                accept="video/*"
                 onChange={async (e) => {
                   const f = e.target.files?.[0] ?? null
                   setClipError(null)
@@ -1180,7 +1221,7 @@ In `App.tsx`, replace the `<form onSubmit={submit} ...>` element (the whole form
                 className="mono text-[12px]"
               />
               <div className="mono text-[11px]" style={{ color: 'var(--faint)' }}>
-                Tennis clip · mp4 · ≤ 60s · ≤ 100 MB · 480–2560px · Rally samples ~2 frames/sec
+                Tennis clip · mp4/mov · ≤ 60s · ≤ 100 MB · 480–2560px · Rally samples ~2 frames/sec
               </div>
               <input
                 type="url"
