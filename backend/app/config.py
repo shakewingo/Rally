@@ -20,6 +20,15 @@ QWEN_EMBEDDING_MODEL = _env("QWEN_EMBEDDING_MODEL", "text-embedding-v3")
 QWEN_VL_MODEL = _env("QWEN_VL_MODEL", "qwen3-vl-plus")  # duration cap ~1hr; qwen-vl-max caps ~40s
 QWEN_VL_FPS = float(_env("QWEN_VL_FPS", "2.0"))         # frames sampled/sec → drives token cost
 
+# Video constraints — hard = reject; soft = demo guardrail (VL API enforces the rest).
+VIDEO_ALLOWED_EXTS = (".mp4", ".mov", ".m4v", ".webm")  # common containers Qwen-VL accepts
+VIDEO_CONTENT_TYPES = {".mp4": "video/mp4", ".mov": "video/quicktime",
+                       ".m4v": "video/x-m4v", ".webm": "video/webm"}  # for OSS put + playback
+VIDEO_MAX_MB = 100              # hard: exact on upload; HEAD Content-Length on URL
+VIDEO_MAX_SECONDS = 60          # within qwen3-vl-plus's range; caps cost/latency (client-checked)
+VIDEO_MIN_DIM = 480             # resolution sweet-spot floor (soft, client-hinted)
+VIDEO_MAX_DIM = 2560            # resolution sweet-spot ceiling (soft, client-hinted)
+
 DB_PATH = Path(_env("RALLY_DB_PATH", str(Path(__file__).resolve().parent.parent / "rally.db")))
 
 # Built frontend (frontend/dist) — served by FastAPI in production so ECS runs one process.
