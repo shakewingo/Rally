@@ -103,8 +103,10 @@ def get_patterns(include_faded: bool = False, conn: sqlite3.Connection = Depends
 
 @app.get("/api/scores")
 def get_scores(conn: sqlite3.Connection = Depends(db.get_db)):
-    """Dashboard: six dimension scores + overall + current focus."""
-    return memory.get_scores(conn)
+    """Dashboard: six dimension scores + overall + current focus + weekly streak."""
+    scores = memory.get_scores(conn)
+    scores["streak"] = sessions.week_streak(conn)
+    return scores
 
 
 @app.post("/api/briefing")

@@ -138,6 +138,36 @@ def test_different_note_is_not_flagged(client, fake_qwen_ok):
     assert resp.status_code == 201
 
 
+def test_week_streak_counts_consecutive_weeks(client):
+    from app import db, sessions
+
+    conn = db.connect()
+    for d in ["2026-07-01", "2026-06-24", "2026-06-17"]:  # three consecutive weeks (7 days apart)
+        conn.execute("INSERT INTO sessions (raw_note, played_at, status) VALUES ('n', ?, 'ingested')", (d,))
+    conn.commit()
+    assert sessions.week_streak(conn) == 3
+    # an isolated session weeks earlier does not extend the current streak
+    conn.execute("INSERT INTO sessions (raw_note, played_at, status) VALUES ('n', '2026-05-27', 'ingested')")
+    conn.commit()
+    assert sessions.week_streak(conn) == 3
+    conn.close()
+
+
+def test_week_streak_zero_when_empty(client):
+    from app import db, sessions
+
+    conn = db.connect()
+    assert sessions.week_streak(conn) == 0
+    conn.close()
+
+
+def test_scores_endpoint_includes_streak(client, fake_qwen_ok):
+    client.post("/api/sessions", json={"note": NOTE, "played_at": "2026-07-01"})
+    scores = client.get("/api/scores").json()
+    assert scores["streak"] == 1
+    assert len(scores["dimensions"]) == 6
+
+
 @pytest.mark.live
 def test_live_extraction_end_to_end(client):
     """Real Qwen call: a realistic note produces at least one grounded observation."""

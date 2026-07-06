@@ -5,11 +5,35 @@ failure never loses the note: the row stays with status='failed' and zero
 observations, ready for a later retry (nanobot raw-fallback pattern).
 """
 
+import datetime as dt
 import json
 import sqlite3
 
 from . import ingest
 from .models import Observation
+
+
+def week_streak(conn: sqlite3.Connection) -> int:
+    """Consecutive ISO weeks with >=1 logged session, counting back from the latest.
+
+    Weeks are keyed by their Monday date so adjacency is a clean 7-day step (robust
+    across year boundaries). Uses played_at when present, else the created_at date.
+    """
+    mondays: set[dt.date] = set()
+    for r in conn.execute("SELECT played_at, created_at FROM sessions"):
+        raw = r["played_at"] or r["created_at"]
+        try:
+            d = dt.date.fromisoformat(raw[:10])
+        except (ValueError, TypeError):
+            continue
+        mondays.add(d - dt.timedelta(days=d.weekday()))  # Monday of that week
+    if not mondays:
+        return 0
+    cur, streak = max(mondays), 0
+    while cur in mondays:
+        streak += 1
+        cur -= dt.timedelta(days=7)
+    return streak
 
 
 def _normalize(text: str) -> str:
