@@ -42,7 +42,7 @@ def _normalize(text: str) -> str:
 
 
 def find_duplicates(conn: sqlite3.Connection, note: str) -> list[dict]:
-    """Existing sessions whose note is an exact (whitespace-normalized) match of `note`.
+    """Existing text sessions whose note is an exact (whitespace-normalized) match of `note`.
 
     Deliberately exact-only — never similarity — so a genuine repeat of the same
     issue is kept; only an accidental resubmission of identical text is flagged.
@@ -50,31 +50,67 @@ def find_duplicates(conn: sqlite3.Connection, note: str) -> list[dict]:
     target = _normalize(note)
     return [
         {"id": r["id"], "played_at": r["played_at"], "created_at": r["created_at"]}
-        for r in conn.execute("SELECT id, played_at, created_at, raw_note FROM sessions")
+        for r in conn.execute(
+            "SELECT id, played_at, created_at, raw_note FROM sessions WHERE source='text'"
+        )
         if _normalize(r["raw_note"]) == target
     ]
 
 
-def log_session(conn: sqlite3.Connection, note: str, played_at: str | None) -> int:
-    """Store the note, run extraction, store observations; returns session id."""
-    cur = conn.execute(
-        "INSERT INTO sessions (played_at, source, raw_note) VALUES (?, 'text', ?)",
-        (played_at, note),
-    )
-    session_id = cur.lastrowid
+def find_duplicate_media(conn: sqlite3.Connection, url: str) -> list[dict]:
+    """Existing video sessions whose media_ref exactly matches url (accidental re-log guard)."""
+    return [
+        {"id": r["id"], "played_at": r["played_at"], "created_at": r["created_at"]}
+        for r in conn.execute(
+            "SELECT id, played_at, created_at FROM sessions WHERE source='video' AND media_ref=?",
+            (url,),
+        )
+    ]
+
+
+def _finalize(conn: sqlite3.Connection, session_id: int, extract_fn) -> None:
+    """Run an extractor, store observations, set status; raw-fallback on failure.
+
+    extract_fn() returns (observations, model). Any exception → status='failed',
+    error kept, session row preserved (append-only truth — never lose the input).
+    """
     try:
-        observations, model = ingest.extract(note)
+        observations, model = extract_fn()
     except Exception as e:
         conn.execute(
-            "UPDATE sessions SET status='failed', error=? WHERE id=?",
-            (str(e), session_id),
+            "UPDATE sessions SET status='failed', error=? WHERE id=?", (str(e), session_id)
         )
-        return session_id
+        return
     _insert_observations(conn, session_id, observations)
     conn.execute(
         "UPDATE sessions SET status='ingested', ingest_model=?, error=NULL WHERE id=?",
         (model, session_id),
     )
+
+
+def log_session(conn: sqlite3.Connection, note: str, played_at: str | None) -> int:
+    """Store a text note, extract, store observations; returns session id."""
+    cur = conn.execute(
+        "INSERT INTO sessions (played_at, source, raw_note) VALUES (?, 'text', ?)",
+        (played_at, note),
+    )
+    session_id = cur.lastrowid
+    _finalize(conn, session_id, lambda: ingest.extract(note))
+    return session_id
+
+
+def log_video_session(conn: sqlite3.Connection, video_url: str, played_at: str | None) -> int:
+    """Store a clip reference, extract via Qwen-VL, store observations; returns session id.
+
+    raw_note is '' (the schema requires NOT NULL and a clip has no note); media_ref
+    holds the public clip URL, kept even when extraction fails (raw-fallback).
+    """
+    cur = conn.execute(
+        "INSERT INTO sessions (played_at, source, raw_note, media_ref) VALUES (?, 'video', '', ?)",
+        (played_at, video_url),
+    )
+    session_id = cur.lastrowid
+    _finalize(conn, session_id, lambda: ingest.extract_video(video_url))
     return session_id
 
 
