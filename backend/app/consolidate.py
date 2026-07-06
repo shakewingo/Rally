@@ -195,6 +195,8 @@ def _insert_new(conn, items, session_ids, touched) -> int:
 
 
 def _decay(conn, touched) -> tuple[int, int]:
+    # `decayed` = still-active but declining ("fading"); `faded` = crossed the floor.
+    # The two are disjoint: a pattern that faded this run is not also counted as fading.
     decayed = faded = 0
     for row in conn.execute("SELECT id, strength FROM patterns WHERE status='active'").fetchall():
         if row["id"] in touched:
@@ -205,9 +207,10 @@ def _decay(conn, touched) -> tuple[int, int]:
             "UPDATE patterns SET strength=?, status=?, last_change='decayed' WHERE id=?",
             (strength, status, row["id"]),
         )
-        decayed += 1
         if status == "faded":
             faded += 1
+        else:
+            decayed += 1
     return decayed, faded
 
 

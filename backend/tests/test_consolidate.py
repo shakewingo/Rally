@@ -86,6 +86,16 @@ def test_fade_floor(conn):
     assert row["strength"] == pytest.approx(0.2465)
     assert row["status"] == "faded"
     assert diff["faded"] == 1
+    assert diff["decayed"] == 0  # a faded pattern is not also counted as fading
+
+
+def test_fading_and_faded_counts_are_disjoint(conn):
+    sid = _add_session(conn)
+    conn.execute("INSERT INTO patterns (statement,dimension,strength) VALUES ('survivor','serve',0.5)")    # -> 0.425, active
+    conn.execute("INSERT INTO patterns (statement,dimension,strength) VALUES ('crosser','volley',0.29)")   # -> 0.2465, faded
+    diff = consolidate.apply_ops(conn, _ops(), [sid])
+    assert diff["decayed"] == 1  # only the survivor is "fading"
+    assert diff["faded"] == 1    # only the crosser crossed the floor
 
 
 def test_strengthen_reactivates_faded(conn):
