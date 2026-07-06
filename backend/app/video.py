@@ -5,6 +5,7 @@ model call itself lives in qwen.vl_chat; this module never imports the model.
 """
 
 import urllib.request
+import uuid
 from pathlib import PurePosixPath
 from urllib.parse import urlparse
 
@@ -48,5 +49,47 @@ def check_video_url(url: str) -> None:
     if ctype and not ctype.startswith("video/"):
         raise VideoConstraintError(f"URL is not a video (Content-Type: {ctype}).")
     clen = headers.get("content-length")
-    if clen and int(clen) > config.VIDEO_MAX_MB * 1024 * 1024:
+    if clen:
+        try:
+            size = int(clen)
+        except (TypeError, ValueError):
+            size = 0  # malformed header → warn-allow, let the VL call decide
+        if size > config.VIDEO_MAX_MB * 1024 * 1024:
+            raise VideoConstraintError(f"Clip is larger than {config.VIDEO_MAX_MB} MB.")
+
+
+def check_upload(data: bytes, filename: str) -> None:
+    """Validate uploaded bytes before spending an OSS put. Raise VideoConstraintError."""
+    if PurePosixPath(filename).suffix.lower() not in config.VIDEO_ALLOWED_EXTS:
+        raise VideoConstraintError(f"Clip must be one of {', '.join(config.VIDEO_ALLOWED_EXTS)}.")
+    if len(data) > config.VIDEO_MAX_MB * 1024 * 1024:
         raise VideoConstraintError(f"Clip is larger than {config.VIDEO_MAX_MB} MB.")
+
+
+def _bucket():
+    """Build an oss2 Bucket from config. Raise RuntimeError if OSS isn't configured. Mocked in tests."""
+    import oss2
+
+    if not all(
+        (config.OSS_ENDPOINT, config.OSS_BUCKET, config.OSS_ACCESS_KEY_ID, config.OSS_ACCESS_KEY_SECRET)
+    ):
+        raise RuntimeError("OSS is not configured (set OSS_ENDPOINT/BUCKET/ACCESS_KEY_ID/ACCESS_KEY_SECRET).")
+    auth = oss2.Auth(config.OSS_ACCESS_KEY_ID, config.OSS_ACCESS_KEY_SECRET)
+    return oss2.Bucket(auth, config.OSS_ENDPOINT, config.OSS_BUCKET)
+
+
+def upload_clip(data: bytes, filename: str) -> str:
+    """Put the clip to OSS (public-read) and return its stable public URL.
+
+    The original container is preserved (a .mov stays a .mov) so both browser
+    playback and the VL fetch get the right Content-Type.
+    """
+    check_upload(data, filename)
+    ext = PurePosixPath(filename).suffix.lower()
+    key = f"clips/{uuid.uuid4().hex}{ext}"
+    content_type = config.VIDEO_CONTENT_TYPES.get(ext, "application/octet-stream")
+    _bucket().put_object(
+        key, data, headers={"Content-Type": content_type, "x-oss-object-acl": "public-read"}
+    )
+    host = config.OSS_ENDPOINT.split("://", 1)[-1]  # strip scheme
+    return f"https://{config.OSS_BUCKET}.{host}/{key}"

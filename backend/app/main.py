@@ -7,7 +7,7 @@ built frontend so a single uvicorn process runs the whole product on ECS.
 import sqlite3
 from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, field_validator, model_validator
@@ -103,6 +103,17 @@ def create_session(body: SessionIn, conn: sqlite3.Connection = Depends(db.get_db
             )
     session_id = sessions.log_session(conn, body.note, body.played_at)
     return sessions.get_session(conn, session_id)
+
+
+@app.post("/api/uploads", status_code=201)
+async def upload_clip(file: UploadFile = File(...)):
+    """Upload an mp4 clip to OSS; returns {video_url} to POST to /api/sessions."""
+    data = await file.read()
+    try:
+        url = video.upload_clip(data, file.filename or "clip.mp4")
+    except video.VideoConstraintError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    return {"video_url": url}
 
 
 @app.get("/api/sessions")

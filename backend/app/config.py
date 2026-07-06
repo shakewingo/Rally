@@ -29,6 +29,12 @@ VIDEO_MAX_SECONDS = 60          # within qwen3-vl-plus's range; caps cost/latenc
 VIDEO_MIN_DIM = 480             # resolution sweet-spot floor (soft, client-hinted)
 VIDEO_MAX_DIM = 2560            # resolution sweet-spot ceiling (soft, client-hinted)
 
+# --- Alibaba OSS (video clips) — lazy so text-only runs without them ---
+OSS_ENDPOINT = os.getenv("OSS_ENDPOINT")
+OSS_BUCKET = os.getenv("OSS_BUCKET")
+OSS_ACCESS_KEY_ID = os.getenv("OSS_ACCESS_KEY_ID")
+OSS_ACCESS_KEY_SECRET = os.getenv("OSS_ACCESS_KEY_SECRET")
+
 DB_PATH = Path(_env("RALLY_DB_PATH", str(Path(__file__).resolve().parent.parent / "rally.db")))
 
 # Built frontend (frontend/dist) — served by FastAPI in production so ECS runs one process.

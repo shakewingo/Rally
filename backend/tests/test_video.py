@@ -60,3 +60,64 @@ def test_head_failure_warn_allows(monkeypatch):
 
     monkeypatch.setattr(video, "_head", boom)
     video.check_video_url("https://cdn.example.com/swing.mp4?Signature=abc")  # no raise
+
+
+def test_malformed_content_length_warn_allows(monkeypatch):
+    # A present-but-non-numeric Content-Length must not crash int() — warn-allow instead.
+    monkeypatch.setattr(video, "_head", _head_ok(**{"content-length": "not-a-number"}))
+    video.check_video_url("https://cdn.example.com/swing.mp4")  # no raise
+
+
+def test_check_upload_rejects_unsupported_ext():
+    with pytest.raises(video.VideoConstraintError):
+        video.check_upload(b"data", "swing.avi")
+
+
+def test_check_upload_rejects_oversize():
+    big = b"0" * ((config.VIDEO_MAX_MB + 1) * 1024 * 1024)
+    with pytest.raises(video.VideoConstraintError):
+        video.check_upload(big, "swing.mp4")
+
+
+class _FakeBucket:
+    def __init__(self):
+        self.puts = {}
+
+    def put_object(self, key, data, headers=None):
+        self.puts["key"] = key
+        self.puts["headers"] = headers
+
+
+def test_upload_clip_puts_public_mp4_and_returns_url(monkeypatch):
+    bucket = _FakeBucket()
+    monkeypatch.setattr(config, "OSS_ENDPOINT", "https://oss-cn-hangzhou.aliyuncs.com")
+    monkeypatch.setattr(config, "OSS_BUCKET", "rally-clips")
+    monkeypatch.setattr(video, "_bucket", lambda: bucket)
+
+    url = video.upload_clip(b"\x00\x01mp4bytes", "swing.mp4")
+    assert bucket.puts["key"].startswith("clips/") and bucket.puts["key"].endswith(".mp4")
+    assert bucket.puts["headers"]["Content-Type"] == "video/mp4"
+    assert bucket.puts["headers"]["x-oss-object-acl"] == "public-read"
+    assert url == f"https://rally-clips.oss-cn-hangzhou.aliyuncs.com/{bucket.puts['key']}"
+
+
+def test_upload_clip_preserves_mov_container(monkeypatch):
+    # A .mov upload keeps its extension + gets the right Content-Type (not forced to mp4).
+    bucket = _FakeBucket()
+    monkeypatch.setattr(config, "OSS_ENDPOINT", "https://oss-cn-hangzhou.aliyuncs.com")
+    monkeypatch.setattr(config, "OSS_BUCKET", "rally-clips")
+    monkeypatch.setattr(video, "_bucket", lambda: bucket)
+
+    url = video.upload_clip(b"movbytes", "tennis_demo.MOV")
+    assert bucket.puts["key"].endswith(".mov")
+    assert bucket.puts["headers"]["Content-Type"] == "video/quicktime"
+    assert url.endswith(bucket.puts["key"])
+
+
+def test_upload_clip_rejects_bad_type_before_oss(monkeypatch):
+    def fail():
+        raise AssertionError("must not build a bucket for an invalid file")
+
+    monkeypatch.setattr(video, "_bucket", fail)
+    with pytest.raises(video.VideoConstraintError):
+        video.upload_clip(b"data", "swing.avi")
