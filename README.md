@@ -117,3 +117,13 @@ short pre-session briefing. It's stored to `briefings` with the exact context it
 returns the latest. Thin memory yields generic advice; rich memory yields specific advice — the
 same code, which is the "session 1 vs session 8" demo.
 
+### Dashboard (Day 4)
+
+One React screen (warm-paper aesthetic, Instrument Sans + IBM Plex Mono) that renders memory
+state — nothing is hand-entered. A radar + per-dimension scores with deltas, an overall ring, a
+weekly streak, and the current focus come from `/api/scores`; the **Scout Report** shows each
+pattern with a lifecycle tag (`new` / `reinforced` / `fading` / `resolved`) derived from
+`patterns.last_change` + `status`; the **Journal** shows each raw note with the consolidation diff
+that session produced (`/api/sessions` joins `consolidation_runs`); the briefing card sits on top.
+`fading` is precise — a pattern that was active but decayed in the latest run — not a heuristic.
+

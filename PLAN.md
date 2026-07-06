@@ -301,6 +301,20 @@ broken multimodal one.
 - ✅ TDD: assembly/delta/generation unit tests (real SQLite; `qwen.chat` faked) + API tests
   (post/get/null/thin-memory) + one `-m live` e2e. Fast suite: 54 passing (was 46).
 
+**Sun Jul 6 — Day 4 (dashboard) done:**
+- ✅ Per-pattern `last_change` (auto-migrated) set by `apply_ops`; `list_patterns` derives a
+  Scout-Report `tag` — new / reinforced / **fading** (active + decayed this run) / resolved /
+  faded — the precise per-session semantics, not a lifetime heuristic.
+- ✅ Journal enriched: each session carries its consolidation diff (join `consolidation_runs`
+  on `cursor_end`); `/api/scores` gained per-dimension `delta` + weekly `streak` (from session
+  dates, Monday-keyed).
+- ✅ React dashboard (warm-paper aesthetic, Instrument Sans + IBM Plex Mono): SVG radar,
+  dimensions with deltas, overall + streak, current focus, briefing card, **Scout Report**
+  (pattern cards + status tags) and **Journal** (raw log + diff tags). Removed the redundant
+  "last entry" section per review. Split into focused components (Dashboard/ScoutReport/Journal).
+- ✅ TDD: last_change/tag, journal-diff, streak, score-delta tests. Fast suite: 70 passing
+  (was 54). Frontend builds clean; stack verified serving with matching GET contracts.
+
 ## 7. Deliverables checklist (Devpost official rules, verified Jul 3)
 
 **Deadline: Jul 9, 2026, 2:00pm PDT.** Judging Jul 10–31; winners ~Aug 7. MemoryAgent prize:
@@ -390,5 +404,3 @@ $7,000 cash + $3,000 credits (+ top-10 honorable mentions $500/$500, top-10 blog
 
 ## My Scatchpad
 1. raw session log -> several observations -> consolidate (new/resolved/strengthened) -> updated pattern (active/faded/resolved with decaying in consideration during fading) -> breifing (top-K patterns, scores etc.) -> dashboard (scores, streak, focus)
-2. TODO: simple constraint like exact duplicates should be treated as ineffective observation and not be added in the workflow
-3. TODO: strengthen/faded conflict? 
