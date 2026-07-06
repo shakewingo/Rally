@@ -56,9 +56,14 @@ def list_patterns(conn: sqlite3.Connection, include_faded: bool = False) -> list
 
 
 def get_scores(conn: sqlite3.Connection) -> dict:
-    """Six dimension scores + overall (mean) + current focus."""
+    """Six dimension scores (each with its delta vs last session) + overall + current focus."""
     rows = conn.execute("SELECT dimension, score FROM dimension_scores ORDER BY dimension").fetchall()
-    dims = [{"dimension": r["dimension"], "score": round(r["score"], 1)} for r in rows]
+    deltas = recent_score_deltas(conn)
+    dims = [
+        {"dimension": r["dimension"], "score": round(r["score"], 1),
+         "delta": deltas.get(r["dimension"], 0.0)}
+        for r in rows
+    ]
     overall = round(sum(d["score"] for d in dims) / len(dims), 1) if dims else 0.0
     return {"dimensions": dims, "overall": overall, "focus": current_focus(conn)}
 

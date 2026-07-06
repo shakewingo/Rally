@@ -163,6 +163,7 @@ def test_get_scores_overall_mean_and_no_focus(conn):
     assert len(s["dimensions"]) == 6
     assert s["overall"] == 50.0
     assert s["focus"] is None
+    assert s["dimensions"][0]["delta"] == 0.0  # no history yet
 
 
 def test_current_focus_lowest_scoring_with_strong_pattern(conn):
