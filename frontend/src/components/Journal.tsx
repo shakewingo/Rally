@@ -48,9 +48,18 @@ function JournalEntry({ s }: { s: Session }) {
           </span>
         )}
       </div>
-      <p className="text-[13px] leading-relaxed mt-1 whitespace-pre-wrap" style={{ color: '#5c554b' }}>
-        {s.raw_note}
-      </p>
+      {s.source === 'video' && s.media_ref ? (
+        <video
+          controls
+          src={s.media_ref}
+          className="mt-1.5 w-full rounded-lg"
+          style={{ maxHeight: 240, background: '#000' }}
+        />
+      ) : (
+        <p className="text-[13px] leading-relaxed mt-1 whitespace-pre-wrap" style={{ color: '#5c554b' }}>
+          {s.raw_note}
+        </p>
+      )}
       <div className="mt-2">{s.consolidation && <DiffTags c={s.consolidation} />}</div>
     </li>
   )

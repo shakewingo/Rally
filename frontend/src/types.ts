@@ -47,7 +47,9 @@ export interface Session {
   id: number
   created_at: string
   played_at: string | null
+  source: 'text' | 'video'
   raw_note: string
+  media_ref: string | null
   status: 'pending' | 'ingested' | 'failed'
   error: string | null
   observations: Observation[]
