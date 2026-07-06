@@ -10,9 +10,9 @@ from contextlib import asynccontextmanager
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, field_validator, model_validator
 
-from . import briefing, config, consolidate, db, memory, qwen, sessions
+from . import briefing, config, consolidate, db, memory, qwen, sessions, video
 
 
 @asynccontextmanager
@@ -50,26 +50,47 @@ def hello_qwen():
 
 
 class SessionIn(BaseModel):
-    note: str
+    note: str | None = None
+    video_url: str | None = None
     played_at: str | None = None
     force: bool = False  # set true to log despite an exact-duplicate warning
 
     @field_validator("note")
     @classmethod
-    def note_not_blank(cls, v: str) -> str:
-        if not v.strip():
+    def note_not_blank(cls, v: str | None) -> str | None:
+        if v is not None and not v.strip():
             raise ValueError("note must not be empty")
         return v
+
+    @model_validator(mode="after")
+    def exactly_one_source(self):
+        if bool(self.note) == bool(self.video_url):
+            raise ValueError("provide exactly one of note or video_url")
+        return self
 
 
 @app.post("/api/sessions", status_code=201)
 def create_session(body: SessionIn, conn: sqlite3.Connection = Depends(db.get_db)):
-    """Log a session note; extraction failure still stores the raw note (201).
+    """Log a session (text note or video clip). Extraction failure still stores the row (201).
 
-    An exact-duplicate note (whitespace-normalized) returns 409 with the matching
-    sessions and stores nothing, unless `force` is set — so an accidental resubmit
-    doesn't silently double-count, while a deliberate repeat is one click away.
+    Text: an exact-duplicate note (whitespace-normalized) → 409 unless `force`.
+    Video: a bad clip URL → 422 (no row, no VL call); a re-logged clip URL → 409 unless `force`.
     """
+    if body.video_url is not None:
+        try:
+            video.check_video_url(body.video_url)
+        except video.VideoConstraintError as e:
+            raise HTTPException(status_code=422, detail=str(e))
+        if not body.force:
+            dups = sessions.find_duplicate_media(conn, body.video_url)
+            if dups:
+                raise HTTPException(
+                    status_code=409,
+                    detail={"message": "You already logged this clip.", "duplicates": dups},
+                )
+        session_id = sessions.log_video_session(conn, body.video_url, body.played_at)
+        return sessions.get_session(conn, session_id)
+
     if not body.force:
         duplicates = sessions.find_duplicates(conn, body.note)
         if duplicates:
