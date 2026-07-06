@@ -17,14 +17,19 @@ function formatDiff(d: Record<string, number>): string {
     : 'Logged. No memory change this time.'
 }
 
-function BriefingCard({ briefing }: { briefing: Briefing }) {
+function BriefingCard({ briefing, onRefresh, busy }: { briefing: Briefing; onRefresh: () => void; busy: boolean }) {
   const g = briefing.grounded_in
   return (
     <section
       className="card p-6 rise"
       style={{ animationDelay: '180ms', background: 'linear-gradient(180deg,#f0f6f1,#fbf8f2 60%)', borderColor: '#d9e7dd' }}
     >
-      <div className="eyebrow" style={{ color: 'var(--green)' }}>Before your next session</div>
+      <div className="flex items-center justify-between">
+        <div className="eyebrow" style={{ color: 'var(--green)' }}>Before your next session</div>
+        <button onClick={onRefresh} disabled={busy} className="mono text-[10px] disabled:opacity-50" style={{ color: 'var(--muted)' }}>
+          {busy ? 'writing…' : '↻ refresh'}
+        </button>
+      </div>
       <p className="text-[15px] leading-relaxed mt-2 whitespace-pre-wrap">{briefing.content}</p>
       <div className="flex flex-wrap gap-2 mt-4">
         {g.focus && (
@@ -62,6 +67,7 @@ export default function App() {
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [banner, setBanner] = useState<string | null>(null)
+  const [briefingBusy, setBriefingBusy] = useState(false)
   const [dupPrompt, setDupPrompt] = useState<
     { id: number; played_at: string | null; created_at: string }[] | null
   >(null)
@@ -118,6 +124,18 @@ export default function App() {
     runLog(false)
   }
 
+  async function genBriefing() {
+    setBriefingBusy(true)
+    try {
+      const r = await fetch('/api/briefing', { method: 'POST' })
+      if (r.ok) setBriefing(await r.json())
+    } catch {
+      /* ignore — the card stays in its current state */
+    } finally {
+      setBriefingBusy(false)
+    }
+  }
+
   return (
     <main className="min-h-screen px-5 py-10">
       <div className="mx-auto w-full max-w-5xl space-y-4">
@@ -131,7 +149,25 @@ export default function App() {
 
         {scores && <Dashboard scores={scores} />}
 
-        {briefing && <BriefingCard briefing={briefing} />}
+        {briefing ? (
+          <BriefingCard briefing={briefing} onRefresh={genBriefing} busy={briefingBusy} />
+        ) : (
+          <section className="card p-6 rise" style={{ animationDelay: '180ms' }}>
+            <div className="eyebrow" style={{ color: 'var(--green)' }}>Before your next session</div>
+            <p className="text-[14px] mt-2" style={{ color: 'var(--muted)' }}>
+              No briefing yet — Rally writes one from your current memory (top patterns, scores, focus).
+              It appears automatically after you log a session, or generate one now.
+            </p>
+            <button
+              onClick={genBriefing}
+              disabled={briefingBusy}
+              className="mt-3 rounded-lg px-4 py-2 text-[13px] font-semibold text-white disabled:opacity-40"
+              style={{ background: 'var(--green)' }}
+            >
+              {briefingBusy ? 'Writing…' : 'Generate briefing'}
+            </button>
+          </section>
+        )}
 
         {/* Log a session */}
         <section className="card p-6 rise" style={{ animationDelay: '260ms' }}>
@@ -196,7 +232,7 @@ export default function App() {
           )}
         </section>
 
-        <section className="grid gap-4 lg:grid-cols-2 items-start">
+        <section className="grid gap-4 lg:grid-cols-2 lg:h-[600px]">
           <ScoutReport patterns={patterns} />
           <Journal sessions={sessions} />
         </section>

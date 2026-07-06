@@ -58,8 +58,8 @@ function JournalEntry({ s }: { s: Session }) {
 
 export default function Journal({ sessions }: { sessions: Session[] }) {
   return (
-    <div className="card p-6 rise" style={{ animationDelay: '320ms' }}>
-      <div className="flex items-baseline justify-between gap-3">
+    <div className="card p-6 rise flex flex-col lg:h-full lg:min-h-0" style={{ animationDelay: '320ms' }}>
+      <div className="flex items-baseline justify-between gap-3 shrink-0">
         <div>
           <h2 className="text-[15px] font-bold">Journal</h2>
           <p className="text-xs mt-0.5" style={{ color: 'var(--muted)' }}>how your notes get evolved</p>
@@ -71,17 +71,19 @@ export default function Journal({ sessions }: { sessions: Session[] }) {
         )}
       </div>
 
-      {sessions.length === 0 ? (
-        <p className="text-[13px] mt-5" style={{ color: 'var(--faint)' }}>
-          No sessions yet — log your first one to start the record.
-        </p>
-      ) : (
-        <ul className="mt-5 space-y-5" style={{ borderLeft: '1px solid var(--line)', marginLeft: '3px' }}>
-          {sessions.map((s) => (
-            <JournalEntry key={s.id} s={s} />
-          ))}
-        </ul>
-      )}
+      <div className="mt-5 flex-1 lg:min-h-0 overflow-y-auto pr-1 -mr-2">
+        {sessions.length === 0 ? (
+          <p className="text-[13px]" style={{ color: 'var(--faint)' }}>
+            No sessions yet — log your first one to start the record.
+          </p>
+        ) : (
+          <ul className="space-y-5" style={{ borderLeft: '1px solid var(--line)', marginLeft: '3px' }}>
+            {sessions.map((s) => (
+              <JournalEntry key={s.id} s={s} />
+            ))}
+          </ul>
+        )}
+      </div>
     </div>
   )
 }

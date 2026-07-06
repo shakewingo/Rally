@@ -106,9 +106,11 @@ function DimRow({ d }: { d: Dim }) {
           style={{ width: `${d.score}%`, background: barColor(d.score) }}
         />
       </div>
-      <div className="w-14 text-right mono text-[13px] tabular-nums">
-        {d.score}
-        <span className="ml-1 text-[11px]" style={{ color: deltaColor(d.delta) }}>{deltaStr(d.delta)}</span>
+      <div className="shrink-0 text-right mono tabular-nums whitespace-nowrap" style={{ minWidth: 68 }}>
+        <span className="text-[13px]">{d.score.toFixed(1)}</span>
+        <span className="ml-1.5 text-[10px] font-semibold" style={{ color: deltaColor(d.delta) }}>
+          {deltaStr(d.delta)}
+        </span>
       </div>
     </div>
   )

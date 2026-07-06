@@ -36,8 +36,8 @@ export default function ScoutReport({ patterns }: { patterns: Pattern[] }) {
   const meta = `${active.length} active · ${resolved.length} improved · ${fading} fading`
 
   return (
-    <div className="card p-6 rise" style={{ animationDelay: '240ms' }}>
-      <div className="flex items-baseline justify-between gap-3">
+    <div className="card p-6 rise flex flex-col lg:h-full lg:min-h-0" style={{ animationDelay: '240ms' }}>
+      <div className="flex items-baseline justify-between gap-3 shrink-0">
         <div>
           <h2 className="text-[15px] font-bold">Scout Report</h2>
           <p className="text-xs mt-0.5" style={{ color: 'var(--muted)' }}>what Rally knows about your game</p>
@@ -45,7 +45,7 @@ export default function ScoutReport({ patterns }: { patterns: Pattern[] }) {
         {patterns.length > 0 && <div className="eyebrow shrink-0">{meta}</div>}
       </div>
 
-      <div className="mt-5 space-y-3">
+      <div className="mt-5 space-y-3 flex-1 lg:min-h-0 overflow-y-auto pr-1 -mr-2">
         {patterns.length === 0 ? (
           <p className="text-[13px]" style={{ color: 'var(--faint)' }}>
             No patterns yet — Rally builds these as you log a few sessions.
