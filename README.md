@@ -122,11 +122,13 @@ same code, which is the "session 1 vs session 8" demo.
 
 One React screen (warm-paper aesthetic, Instrument Sans + IBM Plex Mono) that renders memory
 state — nothing is hand-entered. A radar + per-dimension scores with deltas, an overall ring, a
-weekly streak, and the current focus come from `/api/scores`; the **Scout Report** shows each
-pattern with a lifecycle tag (`new` / `reinforced` / `fading` / `resolved`) derived from
-`patterns.last_change` + `status`; the **Journal** shows each raw note with the consolidation diff
-that session produced (`/api/sessions` joins `consolidation_runs`); the briefing card sits on top.
-`fading` is precise — a pattern that was active but decayed in the latest run — not a heuristic.
+weekly streak, and the current focus come from `/api/scores`; the **Scout Report** groups patterns
+by status (active / faded / resolved) and tags each with its lifecycle state
+(`new` / `strengthened` / `fading` / `faded` / `resolved`) derived from `patterns.last_change` +
+`status`, with a "see active only" toggle; the **Journal** shows each entry (note or clip) with the
+consolidation diff that session produced (`/api/sessions` joins `consolidation_runs`); the briefing
+card sits on top. `fading` is precise — active but decayed in the latest run, disjoint from `faded`
+(crossed the floor) — not a heuristic.
 
 ### Video ingestion (Day 5)
 

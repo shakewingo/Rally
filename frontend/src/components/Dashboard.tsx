@@ -154,10 +154,12 @@ export default function Dashboard({ scores }: { scores: Scores }) {
         <div className="mt-5 pt-4" style={{ borderTop: '1px solid var(--line)' }}>
           <div className="eyebrow" style={{ color: 'var(--blue)' }}>Current focus</div>
           <div className="text-[15px] font-semibold mt-1">
-            {scores.focus ? dimLabel(scores.focus) : 'Building a read on your game…'}
+            {scores.focus ? dimLabel(scores.focus) : 'No clear focus yet'}
           </div>
           <div className="text-xs mt-0.5" style={{ color: 'var(--muted)' }}>
-            lowest dimension with a strong, confirmed pattern
+            {scores.focus
+              ? 'lowest dimension with a strong, confirmed pattern'
+              : 'set once a pattern reaches strength ≥ 0.6 — keep logging'}
           </div>
         </div>
       </div>

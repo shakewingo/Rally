@@ -9,9 +9,10 @@ import Journal from './components/Journal'
 function formatDiff(d: Record<string, number>): string {
   const parts: string[] = []
   if (d.new) parts.push(`${d.new} new`)
-  if (d.reinforced) parts.push(`${d.reinforced} reinforced`)
-  if (d.faded) parts.push(`${d.faded} fading`)
-  if (d.resolved) parts.push(`✓ ${d.resolved} improved`)
+  if (d.reinforced) parts.push(`${d.reinforced} strengthened`)
+  if (d.decayed) parts.push(`${d.decayed} fading`)
+  if (d.faded) parts.push(`${d.faded} faded`)
+  if (d.resolved) parts.push(`${d.resolved} resolved`)
   return parts.length
     ? `Rally updated its notes — ${parts.join(' · ')}`
     : 'Logged. No memory change this time.'
@@ -104,7 +105,7 @@ export default function App() {
   >(null)
 
   const loadScores = () => fetch('/api/scores').then((r) => r.json()).then(setScores).catch(() => {})
-  const loadPatterns = () => fetch('/api/patterns').then((r) => r.json()).then(setPatterns).catch(() => {})
+  const loadPatterns = () => fetch('/api/patterns?include_faded=1').then((r) => r.json()).then(setPatterns).catch(() => {})
   const loadSessions = () => fetch('/api/sessions').then((r) => r.json()).then(setSessions).catch(() => {})
   const loadBriefing = () => fetch('/api/briefing').then((r) => r.json()).then(setBriefing).catch(() => {})
 

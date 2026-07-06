@@ -84,8 +84,8 @@ export const dimLabel = (d: string) => DIM_LABEL[d] ?? d.charAt(0).toUpperCase()
 // Scout Report tag → { label, ink, bg }.
 export const TAG_STYLE: Record<string, { label: string; ink: string; bg: string }> = {
   new: { label: 'new', ink: '#3a5fc4', bg: '#eaeff8' },
-  reinforced: { label: 'reinforced', ink: '#3f8a5e', bg: '#edf4ee' },
+  reinforced: { label: 'strengthened', ink: '#3f8a5e', bg: '#edf4ee' },
   fading: { label: 'fading', ink: '#9a8757', bg: '#f4efe2' },
-  resolved: { label: '✓ improved', ink: '#3f8a5e', bg: '#e6f1ea' },
+  resolved: { label: 'resolved', ink: '#3f8a5e', bg: '#e6f1ea' },
   faded: { label: 'faded', ink: '#a8a29e', bg: '#f0ece4' },
 }

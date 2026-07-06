@@ -2,10 +2,10 @@ import type { Consolidation, Session } from '../types'
 
 const DIFF_TAGS: { key: keyof Consolidation; label: string; ink: string; bg: string }[] = [
   { key: 'new', label: 'new', ink: '#3a5fc4', bg: '#eaeff8' },
-  { key: 'reinforced', label: 'reinforced', ink: '#3f8a5e', bg: '#edf4ee' },
-  { key: 'decayed', label: 'decayed', ink: '#9a8757', bg: '#f4efe2' },
+  { key: 'reinforced', label: 'strengthened', ink: '#3f8a5e', bg: '#edf4ee' },
+  { key: 'decayed', label: 'fading', ink: '#9a8757', bg: '#f4efe2' },
   { key: 'faded', label: 'faded', ink: '#a8a29e', bg: '#f0ece4' },
-  { key: 'resolved', label: 'improved', ink: '#3f8a5e', bg: '#e6f1ea' },
+  { key: 'resolved', label: 'resolved', ink: '#3f8a5e', bg: '#e6f1ea' },
 ]
 
 function DiffTags({ c }: { c: Consolidation }) {

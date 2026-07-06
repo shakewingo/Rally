@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import type { Pattern } from '../types'
 import { TAG_STYLE, dimLabel } from '../types'
 
@@ -29,29 +30,58 @@ function PatternCard({ p }: { p: Pattern }) {
   )
 }
 
+function Group({ label, patterns }: { label: string; patterns: Pattern[] }) {
+  if (patterns.length === 0) return null
+  return (
+    <div className="space-y-3">
+      <div className="eyebrow">{label} · {patterns.length}</div>
+      {patterns.map((p) => (
+        <PatternCard key={p.id} p={p} />
+      ))}
+    </div>
+  )
+}
+
 export default function ScoutReport({ patterns }: { patterns: Pattern[] }) {
+  const [activeOnly, setActiveOnly] = useState(false)
   const active = patterns.filter((p) => p.status === 'active')
   const resolved = patterns.filter((p) => p.status === 'resolved')
-  const fading = active.filter((p) => p.tag === 'fading').length
-  const meta = `${active.length} active · ${resolved.length} improved · ${fading} fading`
+  const faded = patterns.filter((p) => p.status === 'faded')
+  const meta = `active: ${active.length} · faded: ${faded.length} · resolved: ${resolved.length}`
 
   return (
     <div className="card p-6 rise flex flex-col lg:h-full lg:min-h-0" style={{ animationDelay: '240ms' }}>
-      <div className="flex items-baseline justify-between gap-3 shrink-0">
+      <div className="flex items-start justify-between gap-3 shrink-0">
         <div>
           <h2 className="text-[15px] font-bold">Scout Report</h2>
           <p className="text-xs mt-0.5" style={{ color: 'var(--muted)' }}>what Rally knows about your game</p>
+          {patterns.length > 0 && <div className="eyebrow mt-2">{meta}</div>}
         </div>
-        {patterns.length > 0 && <div className="eyebrow shrink-0">{meta}</div>}
+        {patterns.length > 0 && (
+          <button
+            onClick={() => setActiveOnly((v) => !v)}
+            className="mono text-[10px] shrink-0 rounded-md px-2 py-1"
+            style={{ border: '1px solid var(--line)', color: 'var(--muted)' }}
+          >
+            {activeOnly ? 'See all' : 'See active only'}
+          </button>
+        )}
       </div>
 
-      <div className="mt-5 space-y-3 flex-1 lg:min-h-0 overflow-y-auto pr-1 -mr-2">
+      <div className="mt-5 space-y-5 flex-1 lg:min-h-0 overflow-y-auto pr-1 -mr-2">
         {patterns.length === 0 ? (
           <p className="text-[13px]" style={{ color: 'var(--faint)' }}>
             No patterns yet — Rally builds these as you log a few sessions.
           </p>
         ) : (
-          patterns.map((p) => <PatternCard key={p.id} p={p} />)
+          <>
+            <Group label="Active" patterns={active} />
+            {activeOnly && active.length === 0 && (
+              <p className="text-[13px]" style={{ color: 'var(--faint)' }}>No active patterns right now.</p>
+            )}
+            {!activeOnly && <Group label="Resolved" patterns={resolved} />}
+            {!activeOnly && <Group label="Faded" patterns={faded} />}
+          </>
         )}
       </div>
     </div>
