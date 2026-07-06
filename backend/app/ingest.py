@@ -48,3 +48,16 @@ def extract(note: str) -> tuple[list[Observation], str]:
         model=model,
     )
     return parse_observations(reply), model
+
+
+def extract_video(video_url: str) -> tuple[list[Observation], str]:
+    """Run Qwen-VL extraction on a clip URL; returns (observations, model_used)."""
+    model = config.QWEN_VL_MODEL
+    reply = qwen.vl_chat(
+        prompts.render("video_extraction_user.jinja"),
+        video_url,
+        system=prompts.render("video_extraction_system.jinja", strokes=list(STROKES)),
+        model=model,
+        fps=config.QWEN_VL_FPS,
+    )
+    return parse_observations(reply), model
