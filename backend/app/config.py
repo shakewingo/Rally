@@ -3,6 +3,10 @@
 import os
 from pathlib import Path
 
+from dotenv import load_dotenv
+
+load_dotenv(Path(__file__).resolve().parent.parent / ".env")
+
 
 def _env(name: str, default: str | None = None) -> str:
     value = os.getenv(name, default)

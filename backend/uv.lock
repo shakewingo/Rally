@@ -869,6 +869,7 @@ dependencies = [
     { name = "numpy" },
     { name = "openai" },
     { name = "oss2" },
+    { name = "python-dotenv" },
     { name = "python-multipart" },
     { name = "uvicorn", extra = ["standard"] },
 ]
@@ -886,6 +887,7 @@ requires-dist = [
     { name = "numpy", specifier = ">=2.0" },
     { name = "openai", specifier = ">=1.40" },
     { name = "oss2", specifier = ">=2.19.1" },
+    { name = "python-dotenv", specifier = ">=1.0" },
     { name = "python-multipart", specifier = ">=0.0.32" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.30" },
 ]

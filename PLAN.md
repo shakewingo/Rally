@@ -421,3 +421,7 @@ $7,000 cash + $3,000 credits (+ top-10 honorable mentions $500/$500, top-10 blog
 
 ## My Scatchpad
 1. raw session log -> several observations -> consolidate (new/resolved/strengthened) -> updated pattern (active/faded/resolved with decaying in consideration during fading) -> breifing (top-K patterns, scores etc.) -> dashboard (scores, streak, focus)
+
+TODO: 
+1. code refactor - merge video.py into ingest.py, merge model.py into ingest.py, prompt.py to qwen.py
+2. Bilingual support

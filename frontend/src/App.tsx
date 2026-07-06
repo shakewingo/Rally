@@ -297,7 +297,7 @@ export default function App() {
                   className="rounded-lg px-5 py-2.5 text-[13px] font-semibold text-white transition-opacity disabled:opacity-40"
                   style={{ background: 'var(--ink)' }}
                 >
-                  {submitting ? 'Rally is reading…' : 'Log session'}
+                  {submitting ? 'Rally is reading…' : 'Add log'}
                 </button>
               </div>
               {error && <p className="mono text-[12px]" style={{ color: 'var(--clay)' }}>{error}</p>}
@@ -308,20 +308,48 @@ export default function App() {
                 <label className="eyebrow">Log a clip</label>
                 {banner && <span className="mono text-[11px]" style={{ color: 'var(--green)' }}>{banner}</span>}
               </div>
-              <input
-                type="file"
-                accept="video/*"
-                onChange={async (e) => {
-                  const f = e.target.files?.[0] ?? null
-                  setClipError(null)
-                  if (f) {
-                    const err = await precheckClip(f)
-                    if (err) { setClipError(err); setClipFile(null); return }
-                  }
-                  setClipFile(f)
-                }}
-                className="mono text-[12px]"
-              />
+              <div
+                className="w-full flex items-center gap-3 rounded-lg pl-1.5 pr-3 py-1.5"
+                style={{ border: '1px solid var(--line)', background: '#fffdf8' }}
+              >
+                <label
+                  className="mono text-[11px] font-semibold px-3 py-2 rounded-md cursor-pointer shrink-0"
+                  style={{ background: 'var(--ink)', color: '#fff' }}
+                >
+                  Choose clip
+                  <input
+                    type="file"
+                    accept="video/*"
+                    onChange={async (e) => {
+                      const f = e.target.files?.[0] ?? null
+                      setClipError(null)
+                      if (f) {
+                        const err = await precheckClip(f)
+                        if (err) { setClipError(err); setClipFile(null); return }
+                      }
+                      setClipFile(f)
+                    }}
+                    className="sr-only"
+                  />
+                </label>
+                <span
+                  className="text-[12.5px] truncate flex-1"
+                  style={{ color: clipFile ? 'var(--ink)' : 'var(--faint)' }}
+                >
+                  {clipFile ? clipFile.name : 'No clip chosen'}
+                </span>
+                {clipFile && (
+                  <button
+                    type="button"
+                    onClick={() => setClipFile(null)}
+                    className="mono text-[13px] leading-none shrink-0"
+                    style={{ color: 'var(--faint)' }}
+                    aria-label="Remove selected clip"
+                  >
+                    ×
+                  </button>
+                )}
+              </div>
               <div className="mono text-[11px]" style={{ color: 'var(--faint)' }}>
                 Tennis clip · mp4/mov · ≤ 60s · ≤ 100 MB · 480–2560px · Rally samples ~2 frames/sec
               </div>
@@ -349,7 +377,7 @@ export default function App() {
                   className="rounded-lg px-5 py-2.5 text-[13px] font-semibold text-white transition-opacity disabled:opacity-40"
                   style={{ background: 'var(--ink)' }}
                 >
-                  {submitting ? 'Rally is watching…' : 'Log clip'}
+                  {submitting ? 'Rally is watching…' : 'Add log'}
                 </button>
               </div>
               {clipError && <p className="mono text-[12px]" style={{ color: 'var(--clay)' }}>{clipError}</p>}
