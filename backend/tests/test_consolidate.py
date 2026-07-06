@@ -130,6 +130,34 @@ def test_never_reinforced_fades_in_five_runs(conn):
     assert conn.execute("SELECT status FROM patterns").fetchone()["status"] == "faded"
 
 
+def test_apply_ops_records_last_change(conn):
+    sid = _add_session(conn)
+    conn.execute("INSERT INTO patterns (statement,dimension,strength) VALUES ('p_reinf','backhand',0.5)")   # id 1
+    conn.execute("INSERT INTO patterns (statement,dimension,strength) VALUES ('p_decay','serve',0.5)")      # id 2
+    conn.execute("INSERT INTO patterns (statement,dimension,strength) VALUES ('p_resolve','slice',0.5)")    # id 3
+    consolidate.apply_ops(
+        conn,
+        _ops(new_patterns=[{"statement": "p_new", "dimension": "volley"}],
+             strengthen=[1],
+             resolve=[{"pattern_id": 3, "evidence": "fixed"}]),
+        [sid],
+    )
+    ch = {r["statement"]: r["last_change"] for r in conn.execute("SELECT statement, last_change FROM patterns")}
+    assert ch["p_reinf"] == "reinforced"
+    assert ch["p_new"] == "new"
+    assert ch["p_decay"] == "decayed"   # active + untouched this run
+    assert ch["p_resolve"] == "resolved"
+
+
+def test_list_patterns_includes_tag(conn):
+    conn.execute("INSERT INTO patterns (statement,dimension,strength,status,reinforced_count,last_change) VALUES ('a','backhand',0.7,'active',3,'reinforced')")
+    conn.execute("INSERT INTO patterns (statement,dimension,strength,status,reinforced_count,last_change) VALUES ('b','serve',0.4,'active',1,'decayed')")
+    conn.execute("INSERT INTO patterns (statement,dimension,strength,status,reinforced_count,last_change) VALUES ('c','slice',0.5,'active',1,'new')")
+    conn.execute("INSERT INTO patterns (statement,dimension,strength,status,last_change) VALUES ('d','volley',0.8,'resolved','resolved')")
+    tags = {p["statement"]: p["tag"] for p in memory.list_patterns(conn)}
+    assert tags == {"a": "reinforced", "b": "fading", "c": "new", "d": "resolved"}
+
+
 def test_get_scores_overall_mean_and_no_focus(conn):
     s = memory.get_scores(conn)
     assert len(s["dimensions"]) == 6

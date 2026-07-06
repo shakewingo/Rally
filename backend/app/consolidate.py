@@ -171,7 +171,7 @@ def _strengthen(conn, ids, session_ids, touched) -> int:
         conn.execute(
             """UPDATE patterns
                SET strength=?, reinforced_count=reinforced_count+1, evidence_json=?,
-                   last_reinforced_at=datetime('now'), status='active'
+                   last_reinforced_at=datetime('now'), status='active', last_change='reinforced'
                WHERE id=?""",
             (strength, json.dumps(evidence), pid),
         )
@@ -185,8 +185,8 @@ def _insert_new(conn, items, session_ids, touched) -> int:
     evidence = json.dumps(sorted(set(session_ids)))
     for item in items:
         cur = conn.execute(
-            """INSERT INTO patterns (statement, dimension, strength, reinforced_count, evidence_json, status)
-               VALUES (?, ?, ?, 1, ?, 'active')""",
+            """INSERT INTO patterns (statement, dimension, strength, reinforced_count, evidence_json, status, last_change)
+               VALUES (?, ?, ?, 1, ?, 'active', 'new')""",
             (item["statement"], item["dimension"], config.NEW_PATTERN_STRENGTH, evidence),
         )
         touched.add(cur.lastrowid)
@@ -201,7 +201,10 @@ def _decay(conn, touched) -> tuple[int, int]:
             continue
         strength = row["strength"] * config.DECAY_FACTOR
         status = "faded" if strength < config.FADE_FLOOR else "active"
-        conn.execute("UPDATE patterns SET strength=?, status=? WHERE id=?", (strength, status, row["id"]))
+        conn.execute(
+            "UPDATE patterns SET strength=?, status=?, last_change='decayed' WHERE id=?",
+            (strength, status, row["id"]),
+        )
         decayed += 1
         if status == "faded":
             faded += 1
@@ -211,7 +214,10 @@ def _decay(conn, touched) -> tuple[int, int]:
 def _resolve(conn, items) -> int:
     count = 0
     for item in items:
-        conn.execute("UPDATE patterns SET status='resolved' WHERE id=?", (item["pattern_id"],))
+        conn.execute(
+            "UPDATE patterns SET status='resolved', last_change='resolved' WHERE id=?",
+            (item["pattern_id"],),
+        )
         count += 1
     return count
 

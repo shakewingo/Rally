@@ -13,6 +13,26 @@ from . import config
 from .models import DIMENSIONS
 
 
+def _pattern_tag(status: str, last_change: str | None, reinforced_count: int) -> str:
+    """Scouting-Report lifecycle tag: resolved | faded | fading | reinforced | new.
+
+    'fading' = active but decayed in the latest run (last_change), the one label that
+    reflects a per-session event rather than a lifetime property. `last_change` is NULL
+    on rows never touched by a consolidation run, so fall back to reinforced_count.
+    """
+    if status == "resolved":
+        return "resolved"
+    if status == "faded":
+        return "faded"
+    if last_change == "decayed":
+        return "fading"
+    if last_change == "new":
+        return "new"
+    if last_change == "reinforced":
+        return "reinforced"
+    return "reinforced" if reinforced_count > 1 else "new"  # NULL last_change fallback
+
+
 def list_patterns(conn: sqlite3.Connection, include_faded: bool = False) -> list[dict]:
     """Scouting Report data: active + resolved by default (faded hidden), strength desc."""
     statuses = ("active", "faded", "resolved") if include_faded else ("active", "resolved")
@@ -30,6 +50,7 @@ def list_patterns(conn: sqlite3.Connection, include_faded: bool = False) -> list
             evidence = []
         p["evidence"] = evidence
         p["seen"] = len(evidence)
+        p["tag"] = _pattern_tag(p["status"], p.get("last_change"), p["reinforced_count"])
         out.append(p)
     return out
 

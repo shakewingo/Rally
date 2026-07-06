@@ -49,7 +49,8 @@ CREATE TABLE IF NOT EXISTS patterns (
     evidence_json      TEXT NOT NULL DEFAULT '[]', -- sessions.id list supporting this pattern ("seen 4x" UI)
     created_at         TEXT NOT NULL DEFAULT (datetime('now')),
     last_reinforced_at TEXT NOT NULL DEFAULT (datetime('now')),
-    status             TEXT NOT NULL DEFAULT 'active'  -- 'active' | 'faded' (below floor) | 'resolved' (weakness fixed)
+    status             TEXT NOT NULL DEFAULT 'active',  -- 'active' | 'faded' (below floor) | 'resolved' (weakness fixed)
+    last_change        TEXT             -- what the latest consolidation run did: 'new'|'reinforced'|'decayed'|'resolved'
 );
 
 -- ============ Tier 3: derived state (recomputable) ============
