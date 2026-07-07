@@ -9,7 +9,7 @@ briefing is stored with its context (context_json) for traceability (PLAN.md §4
 import json
 import sqlite3
 
-from . import config, memory, prompts, qwen
+from . import config, memory, qwen
 
 
 def assemble_context(conn: sqlite3.Connection) -> dict:
@@ -42,8 +42,8 @@ def generate_briefing(conn: sqlite3.Connection) -> dict:
     """Assemble memory, generate the briefing, store it, and return it with its grounding."""
     ctx = assemble_context(conn)
     reply = qwen.chat(
-        prompts.render("briefing_user.jinja", ctx=ctx),
-        system=prompts.render("briefing_system.jinja"),
+        qwen.render_prompt("briefing_user.jinja", ctx=ctx),
+        system=qwen.render_prompt("briefing_system.jinja"),
         model=config.QWEN_CHAT_MODEL,
     )
     content = (reply or "").strip()

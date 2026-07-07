@@ -50,7 +50,7 @@ CREATE TABLE IF NOT EXISTS patterns (
     created_at         TEXT NOT NULL DEFAULT (datetime('now')),
     last_reinforced_at TEXT NOT NULL DEFAULT (datetime('now')),
     status             TEXT NOT NULL DEFAULT 'active',  -- 'active' | 'faded' (below floor) | 'resolved' (weakness fixed)
-    last_change        TEXT             -- what the latest consolidation run did: 'new'|'reinforced'|'decayed'|'resolved'
+    last_change        TEXT             -- what the latest consolidation run did: 'new'|'reinforced'|'fading'|'resolved'
 );
 
 -- ============ Tier 3: derived state (recomputable) ============

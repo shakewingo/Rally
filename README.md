@@ -127,7 +127,7 @@ by status (active / faded / resolved) and tags each with its lifecycle state
 (`new` / `strengthened` / `fading` / `faded` / `resolved`) derived from `patterns.last_change` +
 `status`, with a "see active only" toggle; the **Journal** shows each entry (note or clip) with the
 consolidation diff that session produced (`/api/sessions` joins `consolidation_runs`); the briefing
-card sits on top. `fading` is precise — active but decayed in the latest run, disjoint from `faded`
+card sits on top. `fading` is precise — active but declining in the latest run, disjoint from `faded`
 (crossed the floor) — not a heuristic.
 
 ### Video ingestion (Day 5)

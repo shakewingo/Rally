@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, field_validator, model_validator
 
-from . import briefing, config, consolidate, db, memory, qwen, sessions, video
+from . import briefing, config, consolidate, db, ingest, memory, qwen, sessions
 
 
 @asynccontextmanager
@@ -78,8 +78,8 @@ def create_session(body: SessionIn, conn: sqlite3.Connection = Depends(db.get_db
     """
     if body.video_url is not None:
         try:
-            video.check_video_url(body.video_url)
-        except video.VideoConstraintError as e:
+            ingest.check_video_url(body.video_url)
+        except ingest.VideoConstraintError as e:
             raise HTTPException(status_code=422, detail=str(e))
         if not body.force:
             dups = sessions.find_duplicate_media(conn, body.video_url)
@@ -110,8 +110,8 @@ async def upload_clip(file: UploadFile = File(...)):
     """Upload an mp4 clip to OSS; returns {video_url} to POST to /api/sessions."""
     data = await file.read()
     try:
-        url = video.upload_clip(data, file.filename or "clip.mp4")
-    except video.VideoConstraintError as e:
+        url = ingest.upload_clip(data, file.filename or "clip.mp4")
+    except ingest.VideoConstraintError as e:
         raise HTTPException(status_code=422, detail=str(e))
     return {"video_url": url}
 

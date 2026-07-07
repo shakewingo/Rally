@@ -20,7 +20,7 @@ QWEN_BASE_URL = _env("QWEN_BASE_URL", "https://dashscope-intl.aliyuncs.com/compa
 QWEN_CHAT_MODEL = _env("QWEN_CHAT_MODEL", "qwen3.7-plus")
 QWEN_EMBEDDING_MODEL = _env("QWEN_EMBEDDING_MODEL", "text-embedding-v3")
 
-# --- Video ingestion (Day 5) ---
+# --- Video ingestion  ---
 QWEN_VL_MODEL = _env("QWEN_VL_MODEL", "qwen3-vl-plus")  # duration cap ~1hr; qwen-vl-max caps ~40s
 QWEN_VL_FPS = float(_env("QWEN_VL_FPS", "2.0"))         # frames sampled/sec → drives token cost
 
@@ -52,5 +52,5 @@ NEW_PATTERN_STRENGTH = 0.5  # a fresh pattern's starting strength
 EWMA_ALPHA = 0.35           # score ← ALPHA × rating + (1 − ALPHA) × score
 FOCUS_MIN_STRENGTH = 0.6    # focus = lowest score with an active pattern ≥ this
 
-# --- Briefing (Day 3) ---
+# --- Briefing  ---
 BRIEFING_TOP_PATTERNS = 8   # top active patterns (by strength) fed to the briefing

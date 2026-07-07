@@ -16,7 +16,7 @@ from .models import DIMENSIONS
 def _pattern_tag(status: str, last_change: str | None, reinforced_count: int) -> str:
     """Scouting-Report lifecycle tag: resolved | faded | fading | reinforced | new.
 
-    'fading' = active but decayed in the latest run (last_change), the one label that
+    'fading' = active but declined in the latest run (last_change), the one label that
     reflects a per-session event rather than a lifetime property. `last_change` is NULL
     on rows never touched by a consolidation run, so fall back to reinforced_count.
     """
@@ -24,7 +24,7 @@ def _pattern_tag(status: str, last_change: str | None, reinforced_count: int) ->
         return "resolved"
     if status == "faded":
         return "faded"
-    if last_change == "decayed":
+    if last_change == "fading":
         return "fading"
     if last_change == "new":
         return "new"

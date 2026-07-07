@@ -55,7 +55,7 @@ def test_consolidate_creates_pattern_and_score(client, monkeypatch):
 def test_consolidate_no_new_sessions_is_noop(client, monkeypatch):
     monkeypatch.setattr(qwen, "chat", _fake_chat_new)
     body = client.post("/api/consolidate").json()
-    assert body["diff"] == {"new": 0, "reinforced": 0, "decayed": 0, "faded": 0, "resolved": 0}
+    assert body["diff"] == {"new": 0, "reinforced": 0, "fading": 0, "faded": 0, "resolved": 0}
     assert client.get("/api/health").json()["consolidation_cursor"] == 0
 
 

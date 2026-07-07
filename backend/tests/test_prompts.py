@@ -3,24 +3,24 @@
 import pytest
 from jinja2 import UndefinedError
 
-from app import prompts
+from app import qwen
 from app.models import STROKES
 
 
 def test_render_static_template():
-    text = prompts.render("consolidation_system.jinja")
+    text = qwen.render_prompt("consolidation_system.jinja")
     assert "JSON object" in text
 
 
 def test_render_with_vars():
-    text = prompts.render("extraction_system.jinja", strokes=list(STROKES))
+    text = qwen.render_prompt("extraction_system.jinja", strokes=list(STROKES))
     assert "backhand" in text and "JSON array" in text
 
 
 def test_missing_variable_raises():
     # StrictUndefined: a missing template variable is a bug, not a silent blank.
     with pytest.raises(UndefinedError):
-        prompts.render("extraction_system.jinja")  # `strokes` not provided
+        qwen.render_prompt("extraction_system.jinja")  # `strokes` not provided
 
 
 def test_consolidation_user_renders_one_line_per_observation():
@@ -28,7 +28,7 @@ def test_consolidation_user_renders_one_line_per_observation():
         {"session_id": 1, "stroke": "backhand", "situation": None, "outcome": "long", "error_pattern": None},
         {"session_id": 2, "stroke": "serve", "situation": None, "outcome": "aces", "error_pattern": None},
     ]
-    out = prompts.render("consolidation_user.jinja", observations=obs, patterns=[])
+    out = qwen.render_prompt("consolidation_user.jinja", observations=obs, patterns=[])
     assert "[session 1] · backhand · outcome=long" in out
     assert "[session 2] · serve · outcome=aces" in out
     assert "(none yet)" in out  # no patterns
@@ -37,6 +37,6 @@ def test_consolidation_user_renders_one_line_per_observation():
 def test_briefing_user_omits_raw_notes():
     ctx = {"overall": 50.0, "focus": None, "patterns": [], "resolved": [],
            "scores": [{"dimension": "serve", "score": 50.0, "delta": 0.0}]}
-    out = prompts.render("briefing_user.jinja", ctx=ctx)
+    out = qwen.render_prompt("briefing_user.jinja", ctx=ctx)
     assert "memory is still thin" in out
     assert "serve: 50.0" in out

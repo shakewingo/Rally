@@ -59,7 +59,7 @@ def test_apply_decay_untouched(conn):
     sid = _add_session(conn)
     conn.execute("INSERT INTO patterns (statement, dimension, strength) VALUES ('p','serve',0.5)")
     diff = consolidate.apply_ops(conn, _ops(), [sid])
-    assert diff["decayed"] == 1
+    assert diff["fading"] == 1
     assert conn.execute("SELECT strength FROM patterns").fetchone()["strength"] == 0.425
 
 
@@ -73,9 +73,9 @@ def test_decay_skips_touched(conn):
         [sid],
     )
     got = {r["statement"]: r["strength"] for r in conn.execute("SELECT statement, strength FROM patterns")}
-    assert got["p1"] == 0.65   # strengthened, not decayed
-    assert got["p2"] == 0.5    # brand new, not decayed
-    assert got["p3"] == 0.425  # untouched, decayed
+    assert got["p1"] == 0.65   # strengthened, not fading
+    assert got["p2"] == 0.5    # brand new, not fading
+    assert got["p3"] == 0.425  # untouched, fading
 
 
 def test_fade_floor(conn):
@@ -86,7 +86,7 @@ def test_fade_floor(conn):
     assert row["strength"] == pytest.approx(0.2465)
     assert row["status"] == "faded"
     assert diff["faded"] == 1
-    assert diff["decayed"] == 0  # a faded pattern is not also counted as fading
+    assert diff["fading"] == 0  # a faded pattern is not also counted as fading
 
 
 def test_fading_and_faded_counts_are_disjoint(conn):
@@ -94,7 +94,7 @@ def test_fading_and_faded_counts_are_disjoint(conn):
     conn.execute("INSERT INTO patterns (statement,dimension,strength) VALUES ('survivor','serve',0.5)")    # -> 0.425, active
     conn.execute("INSERT INTO patterns (statement,dimension,strength) VALUES ('crosser','volley',0.29)")   # -> 0.2465, faded
     diff = consolidate.apply_ops(conn, _ops(), [sid])
-    assert diff["decayed"] == 1  # only the survivor is "fading"
+    assert diff["fading"] == 1  # only the survivor is "fading"
     assert diff["faded"] == 1    # only the crosser crossed the floor
 
 
@@ -155,13 +155,13 @@ def test_apply_ops_records_last_change(conn):
     ch = {r["statement"]: r["last_change"] for r in conn.execute("SELECT statement, last_change FROM patterns")}
     assert ch["p_reinf"] == "reinforced"
     assert ch["p_new"] == "new"
-    assert ch["p_decay"] == "decayed"   # active + untouched this run
+    assert ch["p_decay"] == "fading"   # active + untouched this run
     assert ch["p_resolve"] == "resolved"
 
 
 def test_list_patterns_includes_tag(conn):
     conn.execute("INSERT INTO patterns (statement,dimension,strength,status,reinforced_count,last_change) VALUES ('a','backhand',0.7,'active',3,'reinforced')")
-    conn.execute("INSERT INTO patterns (statement,dimension,strength,status,reinforced_count,last_change) VALUES ('b','serve',0.4,'active',1,'decayed')")
+    conn.execute("INSERT INTO patterns (statement,dimension,strength,status,reinforced_count,last_change) VALUES ('b','serve',0.4,'active',1,'fading')")
     conn.execute("INSERT INTO patterns (statement,dimension,strength,status,reinforced_count,last_change) VALUES ('c','slice',0.5,'active',1,'new')")
     conn.execute("INSERT INTO patterns (statement,dimension,strength,status,last_change) VALUES ('d','volley',0.8,'resolved','resolved')")
     tags = {p["statement"]: p["tag"] for p in memory.list_patterns(conn)}

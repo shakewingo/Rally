@@ -1,10 +1,10 @@
-"""API tests for the video session path. qwen.vl_chat + video._head faked; DB real."""
+"""API tests for the video session path. qwen.vl_chat + ingest._head faked; DB real."""
 
 import json
 
 import pytest
 
-from app import qwen, video
+from app import ingest, qwen
 
 FAKE_VL = json.dumps(
     [{"stroke": "backhand", "situation": "stretched wide", "outcome": "sliced short",
@@ -16,7 +16,7 @@ URL = "https://cdn.example.com/swing.mp4"
 @pytest.fixture
 def fake_vl_ok(monkeypatch):
     monkeypatch.setattr(qwen, "vl_chat", lambda *a, **kw: FAKE_VL)
-    monkeypatch.setattr(video, "_head", lambda url: {"content-type": "video/mp4", "content-length": "1048576"})
+    monkeypatch.setattr(ingest, "_head", lambda url: {"content-type": "video/mp4", "content-length": "1048576"})
 
 
 def test_post_video_session_extracts_and_stores(client, fake_vl_ok):
@@ -39,7 +39,7 @@ def test_video_session_consolidates_like_text(client, fake_vl_ok):
 
 
 def test_bad_video_url_returns_422_and_stores_nothing(client, monkeypatch):
-    monkeypatch.setattr(video, "_head", lambda url: {"content-type": "text/html"})
+    monkeypatch.setattr(ingest, "_head", lambda url: {"content-type": "text/html"})
     resp = client.post("/api/sessions", json={"video_url": URL})
     assert resp.status_code == 422
     assert "not a video" in resp.json()["detail"].lower()

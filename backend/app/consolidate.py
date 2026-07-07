@@ -12,7 +12,7 @@ import json
 import re
 import sqlite3
 
-from . import config, prompts, qwen
+from . import config, qwen
 from .models import DIMENSIONS, STROKES
 
 
@@ -127,8 +127,8 @@ def propose_ops(observations: list[dict], patterns: list[dict]) -> dict:
     """Ask Qwen to propose consolidation ops; returns a validated ops dict."""
     known_ids = {p["id"] for p in patterns}
     reply = qwen.chat(
-        prompts.render("consolidation_user.jinja", observations=observations, patterns=patterns),
-        system=prompts.render("consolidation_system.jinja"),
+        qwen.render_prompt("consolidation_user.jinja", observations=observations, patterns=patterns),
+        system=qwen.render_prompt("consolidation_system.jinja"),
         model=config.QWEN_CHAT_MODEL,
     )
     return parse_ops(reply, known_ids)
@@ -148,15 +148,15 @@ def apply_ops(conn: sqlite3.Connection, ops: dict, session_ids: list[int]) -> di
             (their max) as the score_history session id.
 
     Returns:
-        dict: {new, reinforced, decayed, faded, resolved} counts.
+        dict: {new, reinforced, fading, faded, resolved} counts.
     """
     touched: set[int] = set()
     reinforced = _strengthen(conn, ops["strengthen"], session_ids, touched)
     new = _insert_new(conn, ops["new_patterns"], session_ids, touched)
-    decayed, faded = _decay(conn, touched)
+    fading, faded = _decay(conn, touched)
     resolved = _resolve(conn, ops["resolve"])
     _score(conn, ops["session_ratings"], max(session_ids))
-    return {"new": new, "reinforced": reinforced, "decayed": decayed,
+    return {"new": new, "reinforced": reinforced, "fading": fading,
             "faded": faded, "resolved": resolved}
 
 
@@ -195,23 +195,23 @@ def _insert_new(conn, items, session_ids, touched) -> int:
 
 
 def _decay(conn, touched) -> tuple[int, int]:
-    # `decayed` = still-active but declining ("fading"); `faded` = crossed the floor.
+    # `fading` = still-active but declining; `faded` = crossed the floor.
     # The two are disjoint: a pattern that faded this run is not also counted as fading.
-    decayed = faded = 0
+    fading = faded = 0
     for row in conn.execute("SELECT id, strength FROM patterns WHERE status='active'").fetchall():
         if row["id"] in touched:
             continue
         strength = row["strength"] * config.DECAY_FACTOR
         status = "faded" if strength < config.FADE_FLOOR else "active"
         conn.execute(
-            "UPDATE patterns SET strength=?, status=?, last_change='decayed' WHERE id=?",
+            "UPDATE patterns SET strength=?, status=?, last_change='fading' WHERE id=?",
             (strength, status, row["id"]),
         )
         if status == "faded":
             faded += 1
         else:
-            decayed += 1
-    return decayed, faded
+            fading += 1
+    return fading, faded
 
 
 def _resolve(conn, items) -> int:
@@ -250,7 +250,7 @@ def _merge_evidence(evidence_json, session_ids) -> list[int]:
 
 
 def _zero() -> dict:
-    return {"new": 0, "reinforced": 0, "decayed": 0, "faded": 0, "resolved": 0}
+    return {"new": 0, "reinforced": 0, "fading": 0, "faded": 0, "resolved": 0}
 
 
 def run_consolidation(conn: sqlite3.Connection) -> dict:

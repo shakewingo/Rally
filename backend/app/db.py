@@ -31,6 +31,7 @@ def init_db() -> None:
         schema = SCHEMA_PATH.read_text()
         conn.executescript(schema)
         _add_missing_columns(conn, schema)
+        _migrate_data(conn)
         conn.commit()
     finally:
         conn.close()
@@ -61,6 +62,18 @@ def _add_missing_columns(conn: sqlite3.Connection, schema: str) -> None:
                 conn.execute(f"ALTER TABLE {table} ADD COLUMN {decl}")
     finally:
         reference.close()
+
+
+def _migrate_data(conn: sqlite3.Connection) -> None:
+    """Idempotent data migrations that schema-level reconciliation can't express."""
+    # 2026-07-07: rename 'decayed' state label to 'fading' everywhere.
+    conn.execute("UPDATE patterns SET last_change='fading' WHERE last_change='decayed'")
+    # consolidation_runs.ops_json carries diff keys; patch {decayed: N} → {fading: N}.
+    for (run_id, ops) in conn.execute(
+        "SELECT id, ops_json FROM consolidation_runs WHERE ops_json LIKE '%decayed%'"
+    ):
+        updated = ops.replace('"decayed"', '"fading"')
+        conn.execute("UPDATE consolidation_runs SET ops_json=? WHERE id=?", (updated, run_id))
 
 
 def get_db():

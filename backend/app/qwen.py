@@ -1,14 +1,31 @@
-"""Thin Qwen client wrapper (OpenAI-compatible DashScope endpoint).
+"""Qwen client wrapper (OpenAI-compatible DashScope endpoint) + prompt rendering.
 
-All model calls in the app go through here so model choice, retries, and
-token accounting live in one place.
+All model calls and prompt template loading go through here so model choice,
+retries, token accounting, and prompt editing live in one place.
 """
 
 from functools import lru_cache
+from pathlib import Path
 
+from jinja2 import Environment, FileSystemLoader, StrictUndefined
 from openai import OpenAI
 
 from . import config
+
+_PROMPTS_DIR = Path(__file__).resolve().parent.parent / "prompts"
+
+_env = Environment(
+    loader=FileSystemLoader(_PROMPTS_DIR),
+    trim_blocks=True,
+    lstrip_blocks=True,
+    undefined=StrictUndefined,
+    keep_trailing_newline=False,
+)
+
+
+def render_prompt(name: str, **context) -> str:
+    """Render a prompt template by filename (e.g. 'briefing_system.jinja')."""
+    return _env.get_template(name).render(**context).strip()
 
 
 @lru_cache(maxsize=1)
@@ -79,7 +96,7 @@ def vl_chat(
 
 
 def embed(texts: list[str], *, model: str | None = None) -> list[list[float]]:
-    """Embeddings for retrieval (Day 3)."""
+    """Embeddings for retrieval"""
     response = client().embeddings.create(
         model=model or config.QWEN_EMBEDDING_MODEL,
         input=texts,

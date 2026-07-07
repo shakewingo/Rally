@@ -303,7 +303,7 @@ broken multimodal one.
 
 **Sun Jul 6 — Day 4 (dashboard) done:**
 - ✅ Per-pattern `last_change` (auto-migrated) set by `apply_ops`; `list_patterns` derives a
-  Scout-Report `tag` — new / reinforced / **fading** (active + decayed this run) / resolved /
+  Scout-Report `tag` — new / reinforced / **fading** (active + declined this run) / resolved /
   faded — the precise per-session semantics, not a lifetime heuristic.
 - ✅ Journal enriched: each session carries its consolidation diff (join `consolidation_runs`
   on `cursor_end`); `/api/scores` gained per-dimension `delta` + weekly `streak` (from session
@@ -398,7 +398,7 @@ $7,000 cash + $3,000 credits (+ top-10 honorable mentions $500/$500, top-10 blog
    verbatim in the memory timeline. For the MemoryAgent track, *showing the memory evolve*
    beats any chart.
 7. **Observability on the memory loop** (top recommendation in the review). Log every
-   consolidation run (input observations; patterns created/strengthened/decayed) to a
+   consolidation run (input observations; patterns created/strengthened/fading) to a
    `consolidation_runs` table. That table *is* the memory-timeline UI for free, and it's how
    we debug "why did session 8's briefing say that?" (Day 2–4.)
 
@@ -423,5 +423,21 @@ $7,000 cash + $3,000 credits (+ top-10 honorable mentions $500/$500, top-10 blog
 1. raw session log -> several observations -> consolidate (new/resolved/strengthened) -> updated pattern (active/faded/resolved with decaying in consideration during fading) -> breifing (top-K patterns, scores etc.) -> dashboard (scores, streak, focus)
 
 TODO: 
-1. code refactor - merge video.py into ingest.py, merge model.py into ingest.py, prompt.py to qwen.py
+1. Enhance accuracy of consolidation
+
+- status tracking
+
+  last_change: resolved/fading/reinforced/new
+  status: active/faded/resolved
+
+  - if this time is observed and historical status: resolved/faded -> reopened -> current status: active, last_change: resolved/faded
+  - if this time is observed and historical status: active -> reinforced -> status: active, last_change: reinforced if historical reinforced_count >= 1 else new
+  - if this time is not observed, then historical active status will be fading -> current status: active/faded, last_change: active/fading depends on if strength < 0.25
+  - if this time is observed and not exist in all historical status -> current_status: active, last_change: null, current reinforce_count=1
+
+- judgement accuracy
+  How to improve 合并pattern？决定resolve?
+
+
 2. Bilingual support
+3. Hint about about status def
