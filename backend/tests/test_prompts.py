@@ -34,6 +34,18 @@ def test_consolidation_user_renders_one_line_per_observation():
     assert "(none yet)" in out  # no patterns
 
 
+def test_extraction_prompt_documents_valence_fields():
+    sys = qwen.render_prompt("extraction_system.jinja", strokes=["forehand", "serve"])
+    for key in ("evidence_type", "recurrence_marker", "intensity"):
+        assert key in sys
+    assert "issue" in sys and "improvement" in sys and "reminder" in sys
+
+
+def test_video_prompt_documents_valence_fields():
+    sys = qwen.render_prompt("video_extraction_system.jinja", strokes=["forehand"])
+    assert "evidence_type" in sys
+
+
 def test_briefing_user_omits_raw_notes():
     ctx = {"overall": 50.0, "focus": None, "patterns": [], "resolved": [],
            "scores": [{"dimension": "serve", "score": 50.0, "delta": 0.0}]}
