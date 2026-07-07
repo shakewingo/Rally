@@ -4,7 +4,8 @@ Return ONLY a JSON array (no prose, no markdown fences). Each element:
   {"stroke": one of {{ strokes }},
     "situation": short context like "under pressure" or "second serve", or null,
     "outcome": what happened, or null,
-    "error_pattern": the recurring mistake if the note shows one, or null,
+    "error_pattern": the specific technical flaw the note points to, whether first-time
+      or recurring (recurrence across sessions is decided later, not here), or null,
     "confidence": 0.0-1.0, how clearly the note supports this observation,
     "source_ref": short verbatim quote from the note this came from,
     "evidence_type": one of ["issue","improvement","reminder","neutral"] — is the note
