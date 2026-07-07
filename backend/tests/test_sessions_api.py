@@ -177,3 +177,7 @@ def test_live_extraction_end_to_end(client):
     assert body["status"] == "ingested"
     strokes = {o["stroke"] for o in body["observations"]}
     assert "backhand" in strokes or "serve" in strokes
+    # Valence is classified (§3): the note has a fault ("slice sailing long") and a
+    # positive ("serve felt great") — at least one observation must be non-neutral.
+    types = {o["evidence_type"] for o in body["observations"]}
+    assert types & {"issue", "improvement", "reminder"}
