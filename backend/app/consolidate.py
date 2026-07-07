@@ -20,16 +20,21 @@ class ConsolidationError(ValueError):
     """Raised when the model's consolidation output can't be parsed into ops."""
 
 
-def parse_ops(raw: str, known_ids: set[int]) -> dict:
-    """Parse model output into a validated ops dict.
+def parse_ops(raw: str, known_pattern_ids: set[int], known_obs_ids: set[int]) -> dict:
+    """Parse model output into a validated ops dict (§5 contract).
+
+    The model only CONNECTS observations to patterns: `matches` links an observation
+    to an existing pattern, `new_patterns` groups still-untracked observations.
+    strengthen/resolve/relapse are NOT proposed here — code derives them from each
+    observation's evidence_type. Ids outside the shown sets are dropped.
 
     Args:
         raw: the model's reply (may be fenced or wrapped in prose).
-        known_ids: pattern ids shown to the model; strengthen/resolve ids outside
-            this set are dropped (the model can only touch what it saw).
+        known_pattern_ids: pattern ids shown to the model.
+        known_obs_ids: observation ids shown to the model.
 
     Returns:
-        dict with keys new_patterns, strengthen, resolve, session_ratings.
+        dict with keys matches, new_patterns, session_ratings.
 
     Raises:
         ConsolidationError: if `raw` is not a JSON object.
@@ -42,9 +47,8 @@ def parse_ops(raw: str, known_ids: set[int]) -> dict:
     if not isinstance(data, dict):
         raise ConsolidationError("expected a JSON object")
     return {
-        "new_patterns": _clean_new_patterns(data.get("new_patterns")),
-        "strengthen": _clean_ids(data.get("strengthen"), known_ids),
-        "resolve": _clean_resolve(data.get("resolve"), known_ids),
+        "matches": _clean_matches(data.get("matches"), known_pattern_ids, known_obs_ids),
+        "new_patterns": _clean_new_patterns(data.get("new_patterns"), known_obs_ids),
         "session_ratings": _clean_ratings(data.get("session_ratings")),
     }
 
@@ -62,7 +66,38 @@ def _coerce_dimension(value: object) -> str:
     return s if s in STROKES else "general"
 
 
-def _clean_new_patterns(value: object) -> list[dict]:
+def _clean_int_ids(value: object, known: set[int]) -> list[int]:
+    """Ints from `value` that are in `known`, de-duplicated, order-preserving."""
+    out: list[int] = []
+    for v in value if isinstance(value, list) else []:
+        try:
+            i = int(v)
+        except (TypeError, ValueError):
+            continue
+        if i in known and i not in out:
+            out.append(i)
+    return out
+
+
+def _clean_matches(value: object, known_pattern_ids: set[int], known_obs_ids: set[int]) -> list[dict]:
+    """observation→pattern links; both ids must be known, one match per observation."""
+    if not isinstance(value, list):
+        return []
+    out, seen_obs = [], set()
+    for item in value:
+        if not isinstance(item, dict):
+            continue
+        try:
+            oid, pid = int(item.get("observation_id")), int(item.get("pattern_id"))
+        except (TypeError, ValueError):
+            continue
+        if oid in known_obs_ids and pid in known_pattern_ids and oid not in seen_obs:
+            seen_obs.add(oid)
+            out.append({"observation_id": oid, "pattern_id": pid})
+    return out
+
+
+def _clean_new_patterns(value: object, known_obs_ids: set[int]) -> list[dict]:
     if not isinstance(value, list):
         return []
     out = []
@@ -72,38 +107,11 @@ def _clean_new_patterns(value: object) -> list[dict]:
         statement = str(item.get("statement", "")).strip()
         if not statement:
             continue
-        out.append({"statement": statement, "dimension": _coerce_dimension(item.get("dimension"))})
-    return out
-
-
-def _clean_ids(value: object, known_ids: set[int]) -> list[int]:
-    if not isinstance(value, list):
-        return []
-    out: list[int] = []
-    for v in value:
-        try:
-            pid = int(v)
-        except (TypeError, ValueError):
-            continue
-        if pid in known_ids and pid not in out:
-            out.append(pid)
-    return out
-
-
-def _clean_resolve(value: object, known_ids: set[int]) -> list[dict]:
-    if not isinstance(value, list):
-        return []
-    out, seen = [], set()
-    for item in value:
-        if not isinstance(item, dict):
-            continue
-        try:
-            pid = int(item.get("pattern_id"))
-        except (TypeError, ValueError):
-            continue
-        if pid in known_ids and pid not in seen:
-            seen.add(pid)
-            out.append({"pattern_id": pid, "evidence": str(item.get("evidence", "")).strip()})
+        out.append({
+            "statement": statement,
+            "dimension": _coerce_dimension(item.get("dimension")),
+            "observation_ids": _clean_int_ids(item.get("observation_ids"), known_obs_ids),
+        })
     return out
 
 
@@ -123,106 +131,229 @@ def _clean_ratings(value: object) -> dict:
     return out
 
 
+# ── State machine (§5) — pure, unit-tested per transition-table cell ──────────
+
+def reduce_evidence(observations: list[dict]) -> tuple[str, bool]:
+    """Reduce a pattern's matched observations to (dominant_type, recurrence).
+
+    Gating priority issue > improvement > reminder > neutral (§5.2): a fault this
+    run dominates. recurrence is True if any contributing observation carries the
+    marker. No observations → ('absent', False).
+    """
+    if not observations:
+        return ("absent", False)
+    types = {o["evidence_type"] for o in observations}
+    recurrence = any(o.get("recurrence_marker") for o in observations)
+    for t in ("issue", "improvement", "reminder", "neutral"):
+        if t in types:
+            return (t, recurrence)
+    return ("neutral", recurrence)
+
+
+def pattern_transition(state: dict, evidence: str, recurrence: bool) -> dict:
+    """Apply the §5.3 transition for one pattern given this run's reduced evidence.
+
+    Pure: takes/returns a state dict (status, strength, reinforced_count,
+    improvement_count, relapse_count, runs_since_last_issue, last_change). A
+    last_change of None means "no lifecycle change this run" (the caller skips
+    the DB write). Gating signal is `issue`; `reminder` sustains without boosting;
+    a long reminder/neutral-only streak (>= M) starts a gentle decay.
+    """
+    s = dict(state)
+    status = s["status"]
+    boost, decay, floor = config.STRENGTHEN_BOOST, config.DECAY_FACTOR, config.FADE_FLOOR
+
+    if evidence == "issue":
+        s["strength"] += boost * (1 - s["strength"])
+        s["reinforced_count"] += 1
+        s["runs_since_last_issue"] = 0
+        if status == "resolved":
+            s["status"], s["last_change"] = "active", "relapsed"
+            s["relapse_count"] += 1
+        elif status == "faded":
+            s["status"] = "active"
+            if recurrence:
+                s["last_change"] = "relapsed"
+                s["relapse_count"] += 1
+            else:
+                s["last_change"] = "reactivated"
+        else:  # active or resolving → active (a resolving stumble is a reinforce, not a relapse)
+            s["status"], s["last_change"] = "active", "reinforced"
+        return s
+
+    # Every non-issue run is another run without a fresh fault.
+    s["runs_since_last_issue"] += 1
+    since = s["runs_since_last_issue"]
+
+    if evidence == "improvement":
+        if status == "resolved":
+            s["last_change"] = None  # already fixed; extra confirmation, no change
+            return s
+        s["improvement_count"] += 1
+        if s["improvement_count"] >= config.RESOLVE_IMPROVEMENTS_K and since >= config.RESOLVE_SILENT_RUNS_S:
+            s["status"], s["last_change"] = "resolved", "resolved"
+        else:
+            s["status"], s["last_change"] = "resolving", "improving"
+        return s
+
+    if evidence in ("reminder", "neutral"):
+        if status == "resolved":
+            s["last_change"] = None  # maintenance mention on a fixed thing
+            return s
+        if status == "faded":
+            if evidence == "reminder":  # a reminder revives a dormant concern
+                s["status"] = "active"
+                s["strength"] = max(s["strength"], config.NEW_PATTERN_STRENGTH)
+                s["last_change"] = "reactivated"
+            else:
+                s["last_change"] = None
+            return s
+        # active or resolving
+        if since >= config.REMINDER_ONLY_DECAY_M:  # only reminders/neutral for a while → automatic
+            s["strength"] *= decay
+            s["status"], s["last_change"] = (
+                ("faded", "faded") if s["strength"] < floor else (status, "fading")
+            )
+        elif status == "active":
+            if evidence == "reminder":
+                s["reinforced_count"] += 1  # a reminder is a revisit, not a strength boost
+            s["last_change"] = "reinforced"
+        else:  # resolving held
+            s["last_change"] = None
+        return s
+
+    # evidence == "absent": pattern not mentioned this run
+    if status == "resolving" and s["improvement_count"] >= config.RESOLVE_IMPROVEMENTS_K \
+            and since >= config.RESOLVE_SILENT_RUNS_S:
+        s["status"], s["last_change"] = "resolved", "resolved"
+        return s
+    if status in ("active", "resolving"):
+        s["strength"] *= decay
+        s["status"], s["last_change"] = (
+            ("faded", "faded") if s["strength"] < floor else (status, "fading")
+        )
+        return s
+    s["last_change"] = None  # resolved / faded untouched → no decay, no change
+    return s
+
+
 def propose_ops(observations: list[dict], patterns: list[dict]) -> dict:
-    """Ask Qwen to propose consolidation ops; returns a validated ops dict."""
-    known_ids = {p["id"] for p in patterns}
+    """Ask Qwen to connect observations to patterns; returns a validated ops dict."""
     reply = qwen.chat(
         qwen.render_prompt("consolidation_user.jinja", observations=observations, patterns=patterns),
         system=qwen.render_prompt("consolidation_system.jinja"),
         model=config.QWEN_CHAT_MODEL,
     )
-    return parse_ops(reply, known_ids)
+    return parse_ops(reply, {p["id"] for p in patterns}, {o["id"] for o in observations})
+
+
+_DIFF_KEYS = ("new", "reinforced", "improving", "resolved",
+              "relapsed", "reactivated", "fading", "faded")
 
 
 def apply_ops(conn: sqlite3.Connection, ops: dict, session_ids: list[int]) -> dict:
-    """Apply consolidation ops mechanically and return the diff counts.
+    """Apply consolidation ops mechanically and return the diff counts (§5).
 
-    Order matters: strengthen and new_patterns mark patterns as "touched" so the
-    decay pass skips them — a pattern seen this run must not fade this run.
+    The model's `matches` route each observation's evidence to a pattern; code
+    reduces per-pattern evidence and runs `pattern_transition`. Patterns not
+    matched this run get 'absent' evidence (decay/hold). new_patterns are created
+    and excluded from the transition pass so a pattern never fades the run it's born.
 
     Args:
         conn: request-scoped SQLite connection.
-        ops: validated ops dict (parse_ops) with keys new_patterns, strengthen,
-            resolve, session_ratings.
-        session_ids: sessions consumed this run; recorded as pattern evidence and
-            (their max) as the score_history session id.
+        ops: validated ops dict (matches, new_patterns, session_ratings).
+        session_ids: sessions consumed this run; the max is the score_history id,
+            and a new pattern with no observation_ids falls back to them as evidence.
 
     Returns:
-        dict: {new, reinforced, fading, faded, resolved} counts.
+        dict of counts keyed by _DIFF_KEYS.
     """
-    touched: set[int] = set()
-    reinforced = _strengthen(conn, ops["strengthen"], session_ids, touched)
-    new = _insert_new(conn, ops["new_patterns"], session_ids, touched)
-    fading, faded = _decay(conn, touched)
-    resolved = _resolve(conn, ops["resolve"])
+    obs = _load_obs_by_id(
+        conn,
+        [m["observation_id"] for m in ops["matches"]]
+        + [oid for np in ops["new_patterns"] for oid in np["observation_ids"]],
+    )
+    matched: dict[int, list[dict]] = {}
+    for m in ops["matches"]:
+        o = obs.get(m["observation_id"])
+        if o is not None:
+            matched.setdefault(m["pattern_id"], []).append(o)
+
+    diff = _zero()
+    created = _insert_new(conn, ops["new_patterns"], obs, session_ids)
+    diff["new"] = len(created)
+
+    for row in conn.execute(
+        "SELECT id, status, strength, reinforced_count, improvement_count, relapse_count, "
+        "runs_since_last_issue, evidence_json FROM patterns "
+        "WHERE status IN ('active','resolving','resolved','faded')"
+    ).fetchall():
+        if row["id"] in created:
+            continue
+        obs_for = matched.get(row["id"], [])
+        evidence, recurrence = reduce_evidence(obs_for)
+        state = {k: row[k] for k in ("status", "strength", "reinforced_count",
+                                     "improvement_count", "relapse_count", "runs_since_last_issue")}
+        state["last_change"] = None
+        new = pattern_transition(state, evidence, recurrence)
+        if new["last_change"] is None:
+            continue  # no lifecycle change → no write, not counted
+        sids = [o["session_id"] for o in obs_for]
+        _update_pattern(conn, row["id"], new,
+                        json.dumps(_merge_evidence(row["evidence_json"], sids)) if sids else None)
+        diff[new["last_change"]] += 1
+
     _score(conn, ops["session_ratings"], max(session_ids))
-    return {"new": new, "reinforced": reinforced, "fading": fading,
-            "faded": faded, "resolved": resolved}
+    return diff
 
 
-def _strengthen(conn, ids, session_ids, touched) -> int:
-    count = 0
-    for pid in ids:
-        row = conn.execute("SELECT strength, evidence_json FROM patterns WHERE id=?", (pid,)).fetchone()
-        if row is None:
-            continue
-        strength = row["strength"] + config.STRENGTHEN_BOOST * (1 - row["strength"])
-        evidence = _merge_evidence(row["evidence_json"], session_ids)
-        conn.execute(
-            """UPDATE patterns
-               SET strength=?, reinforced_count=reinforced_count+1, evidence_json=?,
-                   last_reinforced_at=datetime('now'), status='active', last_change='reinforced'
-               WHERE id=?""",
-            (strength, json.dumps(evidence), pid),
-        )
-        touched.add(pid)
-        count += 1
-    return count
+def _load_obs_by_id(conn, ids: list[int]) -> dict[int, dict]:
+    uniq = sorted(set(ids))
+    if not uniq:
+        return {}
+    placeholders = ",".join("?" for _ in uniq)
+    rows = conn.execute(
+        f"SELECT id, session_id, evidence_type, recurrence_marker FROM observations "
+        f"WHERE id IN ({placeholders})",
+        uniq,
+    ).fetchall()
+    return {
+        r["id"]: {"session_id": r["session_id"], "evidence_type": r["evidence_type"],
+                  "recurrence_marker": bool(r["recurrence_marker"])}
+        for r in rows
+    }
 
 
-def _insert_new(conn, items, session_ids, touched) -> int:
-    count = 0
-    evidence = json.dumps(sorted(set(session_ids)))
+def _insert_new(conn, items, obs, session_ids) -> set[int]:
+    """Insert each new pattern (active, strength 0.5); evidence = its observations'
+    sessions, or the run's sessions if the model gave no observation_ids."""
+    created: set[int] = set()
     for item in items:
+        sids = sorted({obs[o]["session_id"] for o in item["observation_ids"] if o in obs}) \
+            or sorted(set(session_ids))
         cur = conn.execute(
-            """INSERT INTO patterns (statement, dimension, strength, reinforced_count, evidence_json, status, last_change)
+            """INSERT INTO patterns (statement, dimension, strength, reinforced_count,
+               evidence_json, status, last_change)
                VALUES (?, ?, ?, 1, ?, 'active', 'new')""",
-            (item["statement"], item["dimension"], config.NEW_PATTERN_STRENGTH, evidence),
+            (item["statement"], item["dimension"], config.NEW_PATTERN_STRENGTH, json.dumps(sids)),
         )
-        touched.add(cur.lastrowid)
-        count += 1
-    return count
+        created.add(cur.lastrowid)
+    return created
 
 
-def _decay(conn, touched) -> tuple[int, int]:
-    # `fading` = still-active but declining; `faded` = crossed the floor.
-    # The two are disjoint: a pattern that faded this run is not also counted as fading.
-    fading = faded = 0
-    for row in conn.execute("SELECT id, strength FROM patterns WHERE status='active'").fetchall():
-        if row["id"] in touched:
-            continue
-        strength = row["strength"] * config.DECAY_FACTOR
-        status = "faded" if strength < config.FADE_FLOOR else "active"
-        conn.execute(
-            "UPDATE patterns SET strength=?, status=?, last_change='fading' WHERE id=?",
-            (strength, status, row["id"]),
-        )
-        if status == "faded":
-            faded += 1
-        else:
-            fading += 1
-    return fading, faded
-
-
-def _resolve(conn, items) -> int:
-    count = 0
-    for item in items:
-        conn.execute(
-            "UPDATE patterns SET status='resolved', last_change='resolved' WHERE id=?",
-            (item["pattern_id"],),
-        )
-        count += 1
-    return count
+def _update_pattern(conn, pid: int, s: dict, evidence_json: str | None) -> None:
+    """Write a transitioned pattern. evidence_json/last_reinforced_at update only
+    when the pattern was actually mentioned this run (evidence_json is not None)."""
+    conn.execute(
+        """UPDATE patterns SET status=?, strength=?, reinforced_count=?, improvement_count=?,
+           relapse_count=?, runs_since_last_issue=?, last_change=?,
+           evidence_json=COALESCE(?, evidence_json),
+           last_reinforced_at=CASE WHEN ? IS NULL THEN last_reinforced_at ELSE datetime('now') END
+           WHERE id=?""",
+        (s["status"], s["strength"], s["reinforced_count"], s["improvement_count"],
+         s["relapse_count"], s["runs_since_last_issue"], s["last_change"],
+         evidence_json, evidence_json, pid),
+    )
 
 
 def _score(conn, ratings, score_session_id) -> None:
@@ -250,7 +381,7 @@ def _merge_evidence(evidence_json, session_ids) -> list[int]:
 
 
 def _zero() -> dict:
-    return {"new": 0, "reinforced": 0, "fading": 0, "faded": 0, "resolved": 0}
+    return {k: 0 for k in _DIFF_KEYS}
 
 
 def run_consolidation(conn: sqlite3.Connection) -> dict:
@@ -308,7 +439,8 @@ def _set_cursor(conn, value: int) -> None:
 def _load_observations(conn, session_ids) -> list[dict]:
     placeholders = ",".join("?" for _ in session_ids)
     rows = conn.execute(
-        f"SELECT session_id, stroke, situation, outcome, error_pattern "
+        f"SELECT id, session_id, stroke, situation, outcome, error_pattern, "
+        f"evidence_type, recurrence_marker, intensity "
         f"FROM observations WHERE session_id IN ({placeholders}) ORDER BY session_id, id",
         session_ids,
     ).fetchall()
@@ -316,9 +448,11 @@ def _load_observations(conn, session_ids) -> list[dict]:
 
 
 def _load_patterns(conn) -> list[dict]:
+    # All lifecycle states are shown so the model can match an issue back onto a
+    # resolved/faded pattern — that match is what the state machine turns into a relapse.
     rows = conn.execute(
         "SELECT id, statement, dimension, strength, status FROM patterns "
-        "WHERE status IN ('active','faded') ORDER BY id"
+        "WHERE status IN ('active','resolving','resolved','faded') ORDER BY id"
     ).fetchall()
     return [dict(r) for r in rows]
 

@@ -25,12 +25,14 @@ def test_missing_variable_raises():
 
 def test_consolidation_user_renders_one_line_per_observation():
     obs = [
-        {"session_id": 1, "stroke": "backhand", "situation": None, "outcome": "long", "error_pattern": None},
-        {"session_id": 2, "stroke": "serve", "situation": None, "outcome": "aces", "error_pattern": None},
+        {"id": 10, "session_id": 1, "stroke": "backhand", "situation": None, "outcome": "long",
+         "error_pattern": None, "evidence_type": "issue"},
+        {"id": 11, "session_id": 2, "stroke": "serve", "situation": None, "outcome": "aces",
+         "error_pattern": None, "evidence_type": "improvement"},
     ]
     out = qwen.render_prompt("consolidation_user.jinja", observations=obs, patterns=[])
-    assert "[session 1] · backhand · outcome=long" in out
-    assert "[session 2] · serve · outcome=aces" in out
+    assert "obs=10 [session 1] backhand · type=issue · outcome=long" in out
+    assert "obs=11 [session 2] serve · type=improvement · outcome=aces" in out
     assert "(none yet)" in out  # no patterns
 
 

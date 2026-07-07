@@ -1,6 +1,6 @@
 NEW OBSERVATIONS (since last consolidation):
 {% for o in observations %}
-{{ "[session %s] · %s"|format(o.session_id, o.stroke) }}{{ " · situation=%s"|format(o.situation) if o.situation else "" }}{{ " · outcome=%s"|format(o.outcome) if o.outcome else "" }}{{ " · error=%s"|format(o.error_pattern) if o.error_pattern else "" }}
+{{ "obs=%s [session %s] %s · type=%s"|format(o.id, o.session_id, o.stroke, o.evidence_type) }}{{ " · situation=%s"|format(o.situation) if o.situation else "" }}{{ " · outcome=%s"|format(o.outcome) if o.outcome else "" }}{{ " · error=%s"|format(o.error_pattern) if o.error_pattern else "" }}
 {% else %}
 (none)
 {% endfor %}

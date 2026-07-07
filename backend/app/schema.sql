@@ -52,8 +52,12 @@ CREATE TABLE IF NOT EXISTS patterns (
     evidence_json      TEXT NOT NULL DEFAULT '[]', -- sessions.id list supporting this pattern ("seen 4x" UI)
     created_at         TEXT NOT NULL DEFAULT (datetime('now')),
     last_reinforced_at TEXT NOT NULL DEFAULT (datetime('now')),
-    status             TEXT NOT NULL DEFAULT 'active',  -- 'active' | 'faded' (below floor) | 'resolved' (weakness fixed)
-    last_change        TEXT             -- what the latest consolidation run did: 'new'|'reinforced'|'fading'|'resolved'
+    status             TEXT NOT NULL DEFAULT 'active',  -- active | resolving | resolved | faded (§5.1)
+    last_change        TEXT,            -- latest run's event: new|reinforced|improving|resolved|relapsed|reactivated|fading|faded
+    concept_id         INTEGER,         -- framework-axis membership (Phase 3); NULL until clustered
+    improvement_count  INTEGER NOT NULL DEFAULT 0,   -- improvement observations toward resolved (gate K)
+    relapse_count      INTEGER NOT NULL DEFAULT 0,   -- times a resolved/faded weakness came back
+    runs_since_last_issue INTEGER NOT NULL DEFAULT 0 -- runs with no fresh issue (drives reminder-fade + silent-resolve)
 );
 
 -- ============ Tier 3: derived state (recomputable) ============

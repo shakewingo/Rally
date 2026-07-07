@@ -10,6 +10,9 @@ STROKES = DIMENSIONS + ("general",)
 EVIDENCE_TYPES = ("issue", "improvement", "reminder", "neutral")
 INTENSITIES = ("low", "high")
 
+# Durable pattern lifecycle (§5.1). 'resolving' = accumulating improvement, not yet fixed.
+STATUSES = ("active", "resolving", "resolved", "faded")
+
 
 class Observation(BaseModel):
     """One normalized fact extracted from a session, whatever the modality.

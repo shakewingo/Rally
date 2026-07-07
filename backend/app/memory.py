@@ -14,28 +14,28 @@ from .models import DIMENSIONS
 
 
 def _pattern_tag(status: str, last_change: str | None, reinforced_count: int) -> str:
-    """Scouting-Report lifecycle tag: resolved | faded | fading | reinforced | new.
+    """Scouting-Report lifecycle tag (§5). Terminal states win over per-run events;
+    among active/resolving rows the latest run's event (last_change) is the label.
 
-    'fading' = active but declined in the latest run (last_change), the one label that
-    reflects a per-session event rather than a lifetime property. `last_change` is NULL
-    on rows never touched by a consolidation run, so fall back to reinforced_count.
+    `last_change` is NULL on rows never touched by a run, so fall back to
+    reinforced_count. 'relapsed'/'reactivated' render on an active pattern that just
+    reopened; 'resolving' is shown when the latest run moved it forward ('improving').
     """
     if status == "resolved":
         return "resolved"
     if status == "faded":
         return "faded"
-    if last_change == "fading":
-        return "fading"
-    if last_change == "new":
-        return "new"
-    if last_change == "reinforced":
-        return "reinforced"
+    if status == "resolving":
+        return "resolving"
+    if last_change in ("relapsed", "reactivated", "fading", "new", "reinforced"):
+        return last_change
     return "reinforced" if reinforced_count > 1 else "new"  # NULL last_change fallback
 
 
 def list_patterns(conn: sqlite3.Connection, include_faded: bool = False) -> list[dict]:
-    """Scouting Report data: active + resolved by default (faded hidden), strength desc."""
-    statuses = ("active", "faded", "resolved") if include_faded else ("active", "resolved")
+    """Scouting Report data: active/resolving/resolved by default (faded hidden), strength desc."""
+    statuses = (("active", "resolving", "faded", "resolved") if include_faded
+                else ("active", "resolving", "resolved"))
     placeholders = ",".join("?" for _ in statuses)
     rows = conn.execute(
         f"SELECT * FROM patterns WHERE status IN ({placeholders}) ORDER BY strength DESC, id DESC",

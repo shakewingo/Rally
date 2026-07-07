@@ -52,5 +52,10 @@ NEW_PATTERN_STRENGTH = 0.5  # a fresh pattern's starting strength
 EWMA_ALPHA = 0.35           # score ← ALPHA × rating + (1 − ALPHA) × score
 FOCUS_MIN_STRENGTH = 0.6    # focus = lowest score with an active pattern ≥ this
 
+# --- State machine gates (redesign §5.4) ---
+RESOLVE_IMPROVEMENTS_K = 2   # improvements to confirm a weakness resolved
+RESOLVE_SILENT_RUNS_S = 2    # runs with no fresh issue to confirm resolved
+REMINDER_ONLY_DECAY_M = 3    # reminder-only runs before a held pattern starts to fade
+
 # --- Briefing  ---
 BRIEFING_TOP_PATTERNS = 8   # top active patterns (by strength) fed to the briefing
