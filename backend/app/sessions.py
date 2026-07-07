@@ -119,8 +119,9 @@ def _insert_observations(
 ) -> None:
     conn.executemany(
         """INSERT INTO observations
-           (session_id, stroke, situation, outcome, error_pattern, confidence, source_ref)
-           VALUES (?, ?, ?, ?, ?, ?, ?)""",
+           (session_id, stroke, situation, outcome, error_pattern, confidence, source_ref,
+            evidence_type, recurrence_marker, intensity)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         [
             (
                 session_id,
@@ -130,6 +131,9 @@ def _insert_observations(
                 o.error_pattern,
                 o.confidence,
                 o.source_ref,
+                o.evidence_type,
+                int(o.recurrence_marker),
+                o.intensity,
             )
             for o in observations
         ],

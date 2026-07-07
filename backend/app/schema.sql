@@ -34,7 +34,10 @@ CREATE TABLE IF NOT EXISTS observations (
     outcome       TEXT,                        -- what happened
     error_pattern TEXT,                        -- recurring mistake, if any
     confidence    REAL NOT NULL DEFAULT 0.5,   -- extractor's confidence 0..1
-    source_ref    TEXT                         -- pointer into the note/clip this came from
+    source_ref    TEXT,                        -- pointer into the note/clip this came from
+    evidence_type TEXT NOT NULL DEFAULT 'neutral',  -- issue|improvement|reminder|neutral (§3)
+    recurrence_marker INTEGER NOT NULL DEFAULT 0,   -- note frames it as a return/regression
+    intensity     TEXT NOT NULL DEFAULT 'low'       -- low|high tone strength
 );
 CREATE INDEX IF NOT EXISTS idx_observations_session ON observations(session_id);
 

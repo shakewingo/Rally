@@ -2,7 +2,24 @@
 
 import pytest
 
+from app import sessions
 from app.ingest import IngestError, parse_observations
+from app.models import Observation
+
+
+def test_insert_observations_persists_valence(conn):
+    sid = conn.execute("INSERT INTO sessions (source, raw_note) VALUES ('text', 'n')").lastrowid
+    sessions._insert_observations(conn, sid, [
+        Observation(stroke="backhand", evidence_type="issue",
+                    recurrence_marker=True, intensity="high"),
+    ])
+    row = conn.execute(
+        "SELECT evidence_type, recurrence_marker, intensity FROM observations WHERE session_id=?",
+        (sid,),
+    ).fetchone()
+    assert row["evidence_type"] == "issue"
+    assert row["recurrence_marker"] == 1
+    assert row["intensity"] == "high"
 
 
 def test_parses_json_array_of_observations():
