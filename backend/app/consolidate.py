@@ -136,18 +136,18 @@ def _clean_ratings(value: object) -> dict:
 def reduce_evidence(observations: list[dict]) -> tuple[str, bool]:
     """Reduce a pattern's matched observations to (dominant_type, recurrence).
 
-    Gating priority issue > improvement > reminder > neutral (§5.2): a fault this
-    run dominates. recurrence is True if any contributing observation carries the
-    marker. No observations → ('absent', False).
+    Only VALENCED evidence moves a pattern's status — priority issue > improvement
+    > reminder (§5.2), a fault this run dominates. 'neutral' carries no signal about
+    a weakness, so it is ignored: a pattern whose only mentions this run are neutral
+    is treated as 'absent' and decays like any untouched pattern. This keeps neutral
+    noise from pinning a weakness alive. Empty → ('absent', False).
     """
-    if not observations:
-        return ("absent", False)
     types = {o["evidence_type"] for o in observations}
     recurrence = any(o.get("recurrence_marker") for o in observations)
-    for t in ("issue", "improvement", "reminder", "neutral"):
+    for t in ("issue", "improvement", "reminder"):
         if t in types:
             return (t, recurrence)
-    return ("neutral", recurrence)
+    return ("absent", False)
 
 
 def pattern_transition(state: dict, evidence: str, recurrence: bool) -> dict:
@@ -161,6 +161,8 @@ def pattern_transition(state: dict, evidence: str, recurrence: bool) -> dict:
     """
     s = dict(state)
     status = s["status"]
+    if evidence == "neutral":
+        evidence = "absent"  # neutral is a non-signal (§5.2) — treat as unmentioned
     boost, decay, floor = config.STRENGTHEN_BOOST, config.DECAY_FACTOR, config.FADE_FLOOR
 
     if evidence == "issue":
@@ -196,33 +198,29 @@ def pattern_transition(state: dict, evidence: str, recurrence: bool) -> dict:
             s["status"], s["last_change"] = "resolving", "improving"
         return s
 
-    if evidence in ("reminder", "neutral"):
+    if evidence == "reminder":
         if status == "resolved":
             s["last_change"] = None  # maintenance mention on a fixed thing
             return s
-        if status == "faded":
-            if evidence == "reminder":  # a reminder revives a dormant concern
-                s["status"] = "active"
-                s["strength"] = max(s["strength"], config.NEW_PATTERN_STRENGTH)
-                s["last_change"] = "reactivated"
-            else:
-                s["last_change"] = None
+        if status == "faded":  # a reminder revives a dormant concern
+            s["status"] = "active"
+            s["strength"] = max(s["strength"], config.NEW_PATTERN_STRENGTH)
+            s["last_change"] = "reactivated"
             return s
         # active or resolving
-        if since >= config.REMINDER_ONLY_DECAY_M:  # only reminders/neutral for a while → automatic
+        if since >= config.REMINDER_ONLY_DECAY_M:  # only reminders for a while → automatic
             s["strength"] *= decay
             s["status"], s["last_change"] = (
                 ("faded", "faded") if s["strength"] < floor else (status, "fading")
             )
         elif status == "active":
-            if evidence == "reminder":
-                s["reinforced_count"] += 1  # a reminder is a revisit, not a strength boost
+            s["reinforced_count"] += 1  # a reminder is a revisit, not a strength boost
             s["last_change"] = "reinforced"
         else:  # resolving held
             s["last_change"] = None
         return s
 
-    # evidence == "absent": pattern not mentioned this run
+    # evidence == "absent" (incl. neutral): pattern not mentioned with a real signal
     if status == "resolving" and s["improvement_count"] >= config.RESOLVE_IMPROVEMENTS_K \
             and since >= config.RESOLVE_SILENT_RUNS_S:
         s["status"], s["last_change"] = "resolved", "resolved"

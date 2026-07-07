@@ -45,6 +45,15 @@ def test_reduce_empty_is_absent():
     assert reduce_evidence([]) == ("absent", False)
 
 
+def test_reduce_neutral_only_is_absent():
+    # neutral carries no signal about a weakness → treated as unmentioned
+    assert reduce_evidence([_obs("neutral"), _obs("neutral")]) == ("absent", False)
+
+
+def test_reduce_neutral_ignored_when_valenced_present():
+    assert reduce_evidence([_obs("neutral"), _obs("reminder")])[0] == "reminder"
+
+
 # ── issue column ─────────────────────────────────────────────────────────────
 
 def test_issue_on_active_reinforces():
@@ -114,9 +123,12 @@ def test_reminder_only_streak_starts_fading():
     assert r["strength"] == pytest.approx(0.425)
 
 
-def test_neutral_does_not_bump_reinforced_count():
+def test_neutral_is_non_signal_decays_like_absent():
+    # neutral == absent: no boost, no reinforced bump — the pattern decays as untouched
     r = pattern_transition(_state("active", 0.5, since=0), "neutral", False)
-    assert r["reinforced_count"] == 1 and r["last_change"] == "reinforced"
+    assert r["reinforced_count"] == 1
+    assert r["last_change"] == "fading"
+    assert r["strength"] == pytest.approx(0.425)
 
 
 def test_reminder_on_resolved_is_noop():
