@@ -6,6 +6,10 @@ from pydantic import BaseModel, field_validator
 DIMENSIONS = ("forehand", "backhand", "slice", "volley", "serve", "competition")
 STROKES = DIMENSIONS + ("general",)
 
+# Valence of a single observation (§3): what KIND of evidence a note line is.
+EVIDENCE_TYPES = ("issue", "improvement", "reminder", "neutral")
+INTENSITIES = ("low", "high")
+
 
 class Observation(BaseModel):
     """One normalized fact extracted from a session, whatever the modality.
@@ -21,6 +25,9 @@ class Observation(BaseModel):
     error_pattern: str | None = None
     confidence: float = 0.5
     source_ref: str | None = None
+    evidence_type: str = "neutral"
+    recurrence_marker: bool = False
+    intensity: str = "low"
 
     @field_validator("stroke", mode="before")
     @classmethod
@@ -34,3 +41,22 @@ class Observation(BaseModel):
         if v is None:
             return 0.5
         return min(1.0, max(0.0, float(v)))
+
+    @field_validator("evidence_type", mode="before")
+    @classmethod
+    def coerce_evidence_type(cls, v: object) -> str:
+        s = str(v).strip().lower() if v is not None else "neutral"
+        return s if s in EVIDENCE_TYPES else "neutral"
+
+    @field_validator("intensity", mode="before")
+    @classmethod
+    def coerce_intensity(cls, v: object) -> str:
+        s = str(v).strip().lower() if v is not None else "low"
+        return s if s in INTENSITIES else "low"
+
+    @field_validator("recurrence_marker", mode="before")
+    @classmethod
+    def coerce_recurrence(cls, v: object) -> bool:
+        if isinstance(v, str):
+            return v.strip().lower() in ("true", "1", "yes")
+        return bool(v)
