@@ -1,16 +1,18 @@
 """Consolidation: the memory core's reflection step (PLAN.md §4.1).
 
-The whole write flow lives here, read top-down in execution order:
+`Consolidator` wraps a request-scoped connection and owns the write flow, read
+top-down in execution order:
 
-    run_consolidation  → propose_ops → (state machine) → apply_ops
+    Consolidator.run  → propose_ops → (state machine) → Consolidator.apply_ops
 
 One Qwen call PROPOSES ops (which observations connect to which patterns) via
 `propose_ops`; code derives each pattern's evidence and APPLIES the strength math
-mechanically in `apply_ops` — deterministic, debuggable, unit-testable with zero
-mocks. Cursor-based (nanobot .dream_cursor): each run consumes only sessions past
-meta['consolidation_cursor']. Failure never corrupts state — the run is logged
-'failed', the cursor stays put, patterns/scores are untouched. (Reads of the
-resulting patterns/scores live in memory.py.)
+mechanically in `apply_ops`. The state machine (`reduce_evidence`,
+`pattern_transition`) and ops parsing (`parse_ops`) are pure module-level functions —
+deterministic, unit-tested with zero mocks. Cursor-based (nanobot .dream_cursor):
+each run consumes only sessions past meta['consolidation_cursor']. Failure never
+corrupts state — the run is logged 'failed', the cursor stays put, patterns/scores
+are untouched. (Reads of the resulting patterns/scores live in memory.py.)
 """
 
 import json
@@ -25,90 +27,210 @@ class ConsolidationError(ValueError):
     """Raised when the model's consolidation output can't be parsed into ops."""
 
 
-# ── Orchestration — cursor-based run over sessions past the cursor ────────────
+class Consolidator:
+    """Cursor-based fast-loop consolidation over one request-scoped connection."""
 
-def run_consolidation(conn: sqlite3.Connection) -> dict:
-    """Consolidate all sessions past the cursor into patterns + scores.
+    def __init__(self, conn: sqlite3.Connection):
+        self.conn = conn
 
-    Returns {run_id, cursor_start, cursor_end, status, diff}. No new sessions →
-    a zero diff (no decay). LLM/parse failure → the run is logged 'failed', the
-    cursor and all patterns/scores are left untouched (safely retryable).
-    """
-    cursor_start = _get_cursor(conn)
-    new_sessions = conn.execute(
-        "SELECT id, status FROM sessions WHERE id > ? ORDER BY id", (cursor_start,)
-    ).fetchall()
-    if not new_sessions:
-        return {"run_id": None, "cursor_start": cursor_start, "cursor_end": cursor_start,
-                "status": "ok", "diff": _zero()}
+    # ── Orchestration — cursor-based run over sessions past the cursor ────────────
+    def run(self) -> dict:
+        """Consolidate all sessions past the cursor into patterns + scores.
 
-    cursor_end = new_sessions[-1]["id"]
-    session_ids = [r["id"] for r in new_sessions if r["status"] == "ingested"]
-    if not session_ids:
-        # New sessions exist but all failed ingestion (no observations). Skip past them.
-        _set_cursor(conn, cursor_end)
-        return {"run_id": None, "cursor_start": cursor_start, "cursor_end": cursor_end,
-                "status": "ok", "diff": _zero()}
+        Returns {run_id, cursor_start, cursor_end, status, diff}. No new sessions →
+        a zero diff (no decay). LLM/parse failure → the run is logged 'failed', the
+        cursor and all patterns/scores are left untouched (safely retryable).
+        """
+        cursor_start = self._get_cursor()
+        new_sessions = self.conn.execute(
+            "SELECT id, status FROM sessions WHERE id > ? ORDER BY id", (cursor_start,)
+        ).fetchall()
+        if not new_sessions:
+            return {"run_id": None, "cursor_start": cursor_start, "cursor_end": cursor_start,
+                    "status": "ok", "diff": _zero()}
 
-    observations = _load_observations(conn, session_ids)
-    patterns = _load_patterns(conn)
-    try:
-        ops = propose_ops(observations, patterns)
-    except Exception as e:  # LLM/parse failure — never corrupt memory
-        run_id = _log_run(conn, cursor_start, cursor_end, {}, status="failed", error=str(e))
+        cursor_end = new_sessions[-1]["id"]
+        session_ids = [r["id"] for r in new_sessions if r["status"] == "ingested"]
+        if not session_ids:
+            # New sessions exist but all failed ingestion (no observations). Skip past them.
+            self._set_cursor(cursor_end)
+            return {"run_id": None, "cursor_start": cursor_start, "cursor_end": cursor_end,
+                    "status": "ok", "diff": _zero()}
+
+        observations = self._load_observations(session_ids)
+        patterns = self._load_patterns()
+        try:
+            ops = propose_ops(observations, patterns)
+        except Exception as e:  # LLM/parse failure — never corrupt memory
+            run_id = self._log_run(cursor_start, cursor_end, {}, status="failed", error=str(e))
+            return {"run_id": run_id, "cursor_start": cursor_start, "cursor_end": cursor_end,
+                    "status": "failed", "diff": _zero()}
+
+        diff = self.apply_ops(ops, session_ids)
+        run_id = self._log_run(cursor_start, cursor_end, diff, status="ok")
+        self._set_cursor(cursor_end)
         return {"run_id": run_id, "cursor_start": cursor_start, "cursor_end": cursor_end,
-                "status": "failed", "diff": _zero()}
+                "status": "ok", "diff": diff}
 
-    diff = apply_ops(conn, ops, session_ids)
-    run_id = _log_run(conn, cursor_start, cursor_end, diff, status="ok")
-    _set_cursor(conn, cursor_end)
-    return {"run_id": run_id, "cursor_start": cursor_start, "cursor_end": cursor_end,
-            "status": "ok", "diff": diff}
+    def _get_cursor(self) -> int:
+        row = self.conn.execute("SELECT value FROM meta WHERE key='consolidation_cursor'").fetchone()
+        return int(row["value"]) if row else 0
 
+    def _set_cursor(self, value: int) -> None:
+        self.conn.execute(
+            "INSERT INTO meta (key, value) VALUES ('consolidation_cursor', ?) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            (str(value),),
+        )
 
-def _get_cursor(conn) -> int:
-    row = conn.execute("SELECT value FROM meta WHERE key='consolidation_cursor'").fetchone()
-    return int(row["value"]) if row else 0
+    def _load_observations(self, session_ids) -> list[dict]:
+        placeholders = ",".join("?" for _ in session_ids)
+        rows = self.conn.execute(
+            f"SELECT id, session_id, stroke, situation, outcome, error_pattern, "
+            f"evidence_type, recurrence_marker, intensity "
+            f"FROM observations WHERE session_id IN ({placeholders}) ORDER BY session_id, id",
+            session_ids,
+        ).fetchall()
+        return [dict(r) for r in rows]
 
+    def _load_patterns(self) -> list[dict]:
+        # All lifecycle states are shown so the model can match an issue back onto a
+        # resolved/faded pattern — that match is what the state machine turns into a relapse.
+        placeholders = ",".join("?" for _ in LIFECYCLE_STATUSES)
+        rows = self.conn.execute(
+            f"SELECT id, statement, dimension, strength, status FROM patterns "
+            f"WHERE status IN ({placeholders}) ORDER BY id",
+            list(LIFECYCLE_STATUSES),
+        ).fetchall()
+        return [dict(r) for r in rows]
 
-def _set_cursor(conn, value: int) -> None:
-    conn.execute(
-        "INSERT INTO meta (key, value) VALUES ('consolidation_cursor', ?) "
-        "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-        (str(value),),
-    )
+    def _log_run(self, cursor_start, cursor_end, ops_applied, status="ok", error=None) -> int:
+        cur = self.conn.execute(
+            "INSERT INTO consolidation_runs (cursor_start, cursor_end, ops_json, status, error) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (cursor_start, cursor_end, json.dumps(ops_applied), status, error),
+        )
+        return cur.lastrowid
 
+    # ── Apply (§5) — mechanical strength math + DB writes ─────────────────────────
+    def apply_ops(self, ops: dict, session_ids: list[int]) -> dict:
+        """Apply consolidation ops mechanically and return the diff counts (§5).
 
-def _load_observations(conn, session_ids) -> list[dict]:
-    placeholders = ",".join("?" for _ in session_ids)
-    rows = conn.execute(
-        f"SELECT id, session_id, stroke, situation, outcome, error_pattern, "
-        f"evidence_type, recurrence_marker, intensity "
-        f"FROM observations WHERE session_id IN ({placeholders}) ORDER BY session_id, id",
-        session_ids,
-    ).fetchall()
-    return [dict(r) for r in rows]
+        The model's `matches` route each observation's evidence to a pattern; code
+        reduces per-pattern evidence and runs `pattern_transition`. Patterns not
+        matched this run reduce to NEUTRAL (no signal → decay/hold). new_patterns are
+        created and excluded from the transition pass so a pattern never fades the run
+        it's born.
 
+        Args:
+            ops: validated ops dict (matches, new_patterns, session_ratings).
+            session_ids: sessions consumed this run; the max is the score_history id,
+                and a new pattern with no observation_ids falls back to them as evidence.
 
-def _load_patterns(conn) -> list[dict]:
-    # All lifecycle states are shown so the model can match an issue back onto a
-    # resolved/faded pattern — that match is what the state machine turns into a relapse.
-    placeholders = ",".join("?" for _ in LIFECYCLE_STATUSES)
-    rows = conn.execute(
-        f"SELECT id, statement, dimension, strength, status FROM patterns "
-        f"WHERE status IN ({placeholders}) ORDER BY id",
-        list(LIFECYCLE_STATUSES),
-    ).fetchall()
-    return [dict(r) for r in rows]
+        Returns:
+            dict of counts keyed by the `Change` events.
+        """
+        obs = self._load_obs_by_id(
+            [m["observation_id"] for m in ops["matches"]]
+            + [oid for np in ops["new_patterns"] for oid in np["observation_ids"]],
+        )
+        matched: dict[int, list[dict]] = {}
+        for m in ops["matches"]:
+            o = obs.get(m["observation_id"])
+            if o is not None:
+                matched.setdefault(m["pattern_id"], []).append(o)
 
+        diff = _zero()
+        created = self._insert_new(ops["new_patterns"], obs, session_ids)
+        diff[Change.NEW] = len(created)
 
-def _log_run(conn, cursor_start, cursor_end, ops_applied, status="ok", error=None) -> int:
-    cur = conn.execute(
-        "INSERT INTO consolidation_runs (cursor_start, cursor_end, ops_json, status, error) "
-        "VALUES (?, ?, ?, ?, ?)",
-        (cursor_start, cursor_end, json.dumps(ops_applied), status, error),
-    )
-    return cur.lastrowid
+        placeholders = ",".join("?" for _ in LIFECYCLE_STATUSES)
+        for row in self.conn.execute(
+            f"SELECT id, status, strength, reinforced_count, improvement_count, relapse_count, "
+            f"runs_since_last_issue, evidence_json FROM patterns WHERE status IN ({placeholders})",
+            list(LIFECYCLE_STATUSES),
+        ).fetchall():
+            if row["id"] in created:
+                continue
+            obs_for = matched.get(row["id"], [])
+            evidence, recurrence = reduce_evidence(obs_for)
+            state = {k: row[k] for k in ("status", "strength", "reinforced_count",
+                                         "improvement_count", "relapse_count", "runs_since_last_issue")}
+            state["last_change"] = None
+            new = pattern_transition(state, evidence, recurrence)
+            if new["last_change"] is None:
+                continue  # no lifecycle change → no write, not counted
+            sids = [o["session_id"] for o in obs_for]
+            self._update_pattern(row["id"], new,
+                                 json.dumps(_merge_evidence(row["evidence_json"], sids)) if sids else None)
+            diff[new["last_change"]] += 1
+
+        self._score(ops["session_ratings"], max(session_ids))
+        return diff
+
+    def _load_obs_by_id(self, ids: list[int]) -> dict[int, dict]:
+        uniq = sorted(set(ids))
+        if not uniq:
+            return {}
+        placeholders = ",".join("?" for _ in uniq)
+        rows = self.conn.execute(
+            f"SELECT id, session_id, evidence_type, recurrence_marker FROM observations "
+            f"WHERE id IN ({placeholders})",
+            uniq,
+        ).fetchall()
+        return {
+            r["id"]: {"session_id": r["session_id"], "evidence_type": r["evidence_type"],
+                      "recurrence_marker": bool(r["recurrence_marker"])}
+            for r in rows
+        }
+
+    def _insert_new(self, items, obs, session_ids) -> set[int]:
+        """Insert each new pattern (active, strength 0.5); evidence = its observations'
+        sessions, or the run's sessions if the model gave no observation_ids."""
+        created: set[int] = set()
+        for item in items:
+            sids = sorted({obs[o]["session_id"] for o in item["observation_ids"] if o in obs}) \
+                or sorted(set(session_ids))
+            cur = self.conn.execute(
+                """INSERT INTO patterns (statement, dimension, strength, reinforced_count,
+                   evidence_json, status, last_change)
+                   VALUES (?, ?, ?, 1, ?, ?, ?)""",
+                (item["statement"], item["dimension"], config.NEW_PATTERN_STRENGTH,
+                 json.dumps(sids), Status.ACTIVE, Change.NEW),
+            )
+            created.add(cur.lastrowid)
+        return created
+
+    def _update_pattern(self, pid: int, s: dict, evidence_json: str | None) -> None:
+        """Write a transitioned pattern. evidence_json/last_reinforced_at update only
+        when the pattern was actually mentioned this run (evidence_json is not None)."""
+        self.conn.execute(
+            """UPDATE patterns SET status=?, strength=?, reinforced_count=?, improvement_count=?,
+               relapse_count=?, runs_since_last_issue=?, last_change=?,
+               evidence_json=COALESCE(?, evidence_json),
+               last_reinforced_at=CASE WHEN ? IS NULL THEN last_reinforced_at ELSE datetime('now') END
+               WHERE id=?""",
+            (s["status"], s["strength"], s["reinforced_count"], s["improvement_count"],
+             s["relapse_count"], s["runs_since_last_issue"], s["last_change"],
+             evidence_json, evidence_json, pid),
+        )
+
+    def _score(self, ratings, score_session_id) -> None:
+        for dimension, rating in ratings.items():
+            row = self.conn.execute(
+                "SELECT score FROM dimension_scores WHERE dimension=?", (dimension,)
+            ).fetchone()
+            if row is None:
+                continue  # only the six seeded dimensions are scored
+            score = config.EWMA_ALPHA * rating + (1 - config.EWMA_ALPHA) * row["score"]
+            self.conn.execute(
+                "UPDATE dimension_scores SET score=?, updated_at=datetime('now') WHERE dimension=?",
+                (score, dimension),
+            )
+            self.conn.execute(
+                "INSERT INTO score_history (session_id, dimension, score) VALUES (?, ?, ?)",
+                (score_session_id, dimension, score),
+            )
 
 
 # ── Propose — one Qwen call links observations to patterns (§5 contract) ──────
@@ -339,133 +461,7 @@ def pattern_transition(state: dict, evidence: str, recurrence: bool) -> dict:
     return s
 
 
-# ── Apply (§5) — mechanical strength math + DB writes ─────────────────────────
-
 _DIFF_KEYS = tuple(Change)  # every last_change event doubles as a diff-count key
-
-
-def apply_ops(conn: sqlite3.Connection, ops: dict, session_ids: list[int]) -> dict:
-    """Apply consolidation ops mechanically and return the diff counts (§5).
-
-    The model's `matches` route each observation's evidence to a pattern; code
-    reduces per-pattern evidence and runs `pattern_transition`. Patterns not
-    matched this run reduce to NEUTRAL (no signal → decay/hold). new_patterns are
-    created and excluded from the transition pass so a pattern never fades the run
-    it's born.
-
-    Args:
-        conn: request-scoped SQLite connection.
-        ops: validated ops dict (matches, new_patterns, session_ratings).
-        session_ids: sessions consumed this run; the max is the score_history id,
-            and a new pattern with no observation_ids falls back to them as evidence.
-
-    Returns:
-        dict of counts keyed by the `Change` events.
-    """
-    obs = _load_obs_by_id(
-        conn,
-        [m["observation_id"] for m in ops["matches"]]
-        + [oid for np in ops["new_patterns"] for oid in np["observation_ids"]],
-    )
-    matched: dict[int, list[dict]] = {}
-    for m in ops["matches"]:
-        o = obs.get(m["observation_id"])
-        if o is not None:
-            matched.setdefault(m["pattern_id"], []).append(o)
-
-    diff = _zero()
-    created = _insert_new(conn, ops["new_patterns"], obs, session_ids)
-    diff[Change.NEW] = len(created)
-
-    placeholders = ",".join("?" for _ in LIFECYCLE_STATUSES)
-    for row in conn.execute(
-        f"SELECT id, status, strength, reinforced_count, improvement_count, relapse_count, "
-        f"runs_since_last_issue, evidence_json FROM patterns WHERE status IN ({placeholders})",
-        list(LIFECYCLE_STATUSES),
-    ).fetchall():
-        if row["id"] in created:
-            continue
-        obs_for = matched.get(row["id"], [])
-        evidence, recurrence = reduce_evidence(obs_for)
-        state = {k: row[k] for k in ("status", "strength", "reinforced_count",
-                                     "improvement_count", "relapse_count", "runs_since_last_issue")}
-        state["last_change"] = None
-        new = pattern_transition(state, evidence, recurrence)
-        if new["last_change"] is None:
-            continue  # no lifecycle change → no write, not counted
-        sids = [o["session_id"] for o in obs_for]
-        _update_pattern(conn, row["id"], new,
-                        json.dumps(_merge_evidence(row["evidence_json"], sids)) if sids else None)
-        diff[new["last_change"]] += 1
-
-    _score(conn, ops["session_ratings"], max(session_ids))
-    return diff
-
-
-def _load_obs_by_id(conn, ids: list[int]) -> dict[int, dict]:
-    uniq = sorted(set(ids))
-    if not uniq:
-        return {}
-    placeholders = ",".join("?" for _ in uniq)
-    rows = conn.execute(
-        f"SELECT id, session_id, evidence_type, recurrence_marker FROM observations "
-        f"WHERE id IN ({placeholders})",
-        uniq,
-    ).fetchall()
-    return {
-        r["id"]: {"session_id": r["session_id"], "evidence_type": r["evidence_type"],
-                  "recurrence_marker": bool(r["recurrence_marker"])}
-        for r in rows
-    }
-
-
-def _insert_new(conn, items, obs, session_ids) -> set[int]:
-    """Insert each new pattern (active, strength 0.5); evidence = its observations'
-    sessions, or the run's sessions if the model gave no observation_ids."""
-    created: set[int] = set()
-    for item in items:
-        sids = sorted({obs[o]["session_id"] for o in item["observation_ids"] if o in obs}) \
-            or sorted(set(session_ids))
-        cur = conn.execute(
-            """INSERT INTO patterns (statement, dimension, strength, reinforced_count,
-               evidence_json, status, last_change)
-               VALUES (?, ?, ?, 1, ?, ?, ?)""",
-            (item["statement"], item["dimension"], config.NEW_PATTERN_STRENGTH,
-             json.dumps(sids), Status.ACTIVE, Change.NEW),
-        )
-        created.add(cur.lastrowid)
-    return created
-
-
-def _update_pattern(conn, pid: int, s: dict, evidence_json: str | None) -> None:
-    """Write a transitioned pattern. evidence_json/last_reinforced_at update only
-    when the pattern was actually mentioned this run (evidence_json is not None)."""
-    conn.execute(
-        """UPDATE patterns SET status=?, strength=?, reinforced_count=?, improvement_count=?,
-           relapse_count=?, runs_since_last_issue=?, last_change=?,
-           evidence_json=COALESCE(?, evidence_json),
-           last_reinforced_at=CASE WHEN ? IS NULL THEN last_reinforced_at ELSE datetime('now') END
-           WHERE id=?""",
-        (s["status"], s["strength"], s["reinforced_count"], s["improvement_count"],
-         s["relapse_count"], s["runs_since_last_issue"], s["last_change"],
-         evidence_json, evidence_json, pid),
-    )
-
-
-def _score(conn, ratings, score_session_id) -> None:
-    for dimension, rating in ratings.items():
-        row = conn.execute("SELECT score FROM dimension_scores WHERE dimension=?", (dimension,)).fetchone()
-        if row is None:
-            continue  # only the six seeded dimensions are scored
-        score = config.EWMA_ALPHA * rating + (1 - config.EWMA_ALPHA) * row["score"]
-        conn.execute(
-            "UPDATE dimension_scores SET score=?, updated_at=datetime('now') WHERE dimension=?",
-            (score, dimension),
-        )
-        conn.execute(
-            "INSERT INTO score_history (session_id, dimension, score) VALUES (?, ?, ?)",
-            (score_session_id, dimension, score),
-        )
 
 
 def _merge_evidence(evidence_json, session_ids) -> list[int]:

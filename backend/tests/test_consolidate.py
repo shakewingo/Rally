@@ -8,7 +8,9 @@ import json as _json
 
 import pytest
 
-from app import config, consolidate, db, memory
+from app import config, consolidate, db
+from app.memory import Memory
+from app.consolidate import Consolidator
 
 
 @pytest.fixture
@@ -51,8 +53,7 @@ def _ops(matches=None, new_patterns=None, ratings=None):
 def test_new_pattern_from_observation(conn):
     sid = _add_session(conn)
     oid = _add_obs(conn, sid, "issue")
-    diff = consolidate.apply_ops(
-        conn, _ops(new_patterns=[{"statement": "s", "dimension": "backhand",
+    diff = Consolidator(conn).apply_ops(_ops(new_patterns=[{"statement": "s", "dimension": "backhand",
                                   "observation_ids": [oid]}]), [sid])
     assert diff["new"] == 1
     row = conn.execute("SELECT strength, status, reinforced_count, evidence_json FROM patterns").fetchone()
@@ -64,7 +65,7 @@ def test_issue_match_reinforces(conn):
     sid = _add_session(conn)
     pid = _add_pattern(conn, strength=0.5)
     oid = _add_obs(conn, sid, "issue")
-    diff = consolidate.apply_ops(conn, _ops(matches=[{"observation_id": oid, "pattern_id": pid}]), [sid])
+    diff = Consolidator(conn).apply_ops(_ops(matches=[{"observation_id": oid, "pattern_id": pid}]), [sid])
     assert diff["reinforced"] == 1
     row = conn.execute("SELECT strength, reinforced_count FROM patterns WHERE id=?", (pid,)).fetchone()
     assert row["strength"] == pytest.approx(0.65) and row["reinforced_count"] == 2
@@ -73,7 +74,7 @@ def test_issue_match_reinforces(conn):
 def test_unmatched_pattern_decays(conn):
     sid = _add_session(conn)
     _add_pattern(conn, strength=0.5)
-    diff = consolidate.apply_ops(conn, _ops(), [sid])
+    diff = Consolidator(conn).apply_ops(_ops(), [sid])
     assert diff["fading"] == 1
     assert conn.execute("SELECT strength FROM patterns").fetchone()["strength"] == pytest.approx(0.425)
 
@@ -84,8 +85,7 @@ def test_decay_skips_matched_and_new(conn):
     _add_pattern(conn, "p3", "volley", 0.5)  # untouched
     oid_i = _add_obs(conn, sid, "issue")
     oid_n = _add_obs(conn, sid, "issue")
-    consolidate.apply_ops(
-        conn, _ops(matches=[{"observation_id": oid_i, "pattern_id": p1}],
+    Consolidator(conn).apply_ops(_ops(matches=[{"observation_id": oid_i, "pattern_id": p1}],
                    new_patterns=[{"statement": "p2", "dimension": "forehand",
                                   "observation_ids": [oid_n]}]), [sid])
     got = {r["statement"]: r["strength"] for r in conn.execute("SELECT statement, strength FROM patterns")}
@@ -97,7 +97,7 @@ def test_decay_skips_matched_and_new(conn):
 def test_fade_floor_crosses_to_faded(conn):
     sid = _add_session(conn)
     _add_pattern(conn, strength=0.29)
-    diff = consolidate.apply_ops(conn, _ops(), [sid])
+    diff = Consolidator(conn).apply_ops(_ops(), [sid])
     row = conn.execute("SELECT strength, status FROM patterns").fetchone()
     assert row["strength"] == pytest.approx(0.2465) and row["status"] == "faded"
     assert diff["faded"] == 1 and diff["fading"] == 0
@@ -107,7 +107,7 @@ def test_issue_on_faded_reactivates(conn):
     sid = _add_session(conn)
     pid = _add_pattern(conn, strength=0.2, status="faded")
     oid = _add_obs(conn, sid, "issue")
-    diff = consolidate.apply_ops(conn, _ops(matches=[{"observation_id": oid, "pattern_id": pid}]), [sid])
+    diff = Consolidator(conn).apply_ops(_ops(matches=[{"observation_id": oid, "pattern_id": pid}]), [sid])
     row = conn.execute("SELECT strength, status FROM patterns").fetchone()
     assert row["status"] == "active" and row["strength"] == pytest.approx(0.44)
     assert diff["reactivated"] == 1
@@ -117,7 +117,7 @@ def test_issue_on_resolved_relapses(conn):
     sid = _add_session(conn)
     pid = _add_pattern(conn, strength=0.4, status="resolved")
     oid = _add_obs(conn, sid, "issue")
-    diff = consolidate.apply_ops(conn, _ops(matches=[{"observation_id": oid, "pattern_id": pid}]), [sid])
+    diff = Consolidator(conn).apply_ops(_ops(matches=[{"observation_id": oid, "pattern_id": pid}]), [sid])
     row = conn.execute("SELECT status, relapse_count FROM patterns").fetchone()
     assert row["status"] == "active" and row["relapse_count"] == 1
     assert diff["relapsed"] == 1
@@ -127,14 +127,14 @@ def test_improvement_moves_to_resolving(conn):
     sid = _add_session(conn)
     pid = _add_pattern(conn, strength=0.6)
     oid = _add_obs(conn, sid, "improvement")
-    diff = consolidate.apply_ops(conn, _ops(matches=[{"observation_id": oid, "pattern_id": pid}]), [sid])
+    diff = Consolidator(conn).apply_ops(_ops(matches=[{"observation_id": oid, "pattern_id": pid}]), [sid])
     assert diff["improving"] == 1
     assert conn.execute("SELECT status FROM patterns").fetchone()["status"] == "resolving"
 
 
 def test_ewma_score(conn):
     sid = _add_session(conn)
-    consolidate.apply_ops(conn, _ops(ratings={"backhand": 40}), [sid])
+    Consolidator(conn).apply_ops(_ops(ratings={"backhand": 40}), [sid])
     score = conn.execute("SELECT score FROM dimension_scores WHERE dimension='backhand'").fetchone()["score"]
     assert score == 46.5
     assert conn.execute("SELECT COUNT(*) c FROM score_history").fetchone()["c"] == 1
@@ -145,7 +145,7 @@ def test_three_reinforcements_reach_083(conn):
     pid = _add_pattern(conn, "p", "backhand", 0.5)
     oid = _add_obs(conn, sid, "issue")
     for _ in range(3):
-        consolidate.apply_ops(conn, _ops(matches=[{"observation_id": oid, "pattern_id": pid}]), [sid])
+        Consolidator(conn).apply_ops(_ops(matches=[{"observation_id": oid, "pattern_id": pid}]), [sid])
     assert round(conn.execute("SELECT strength FROM patterns").fetchone()["strength"], 2) == 0.83
 
 
@@ -153,7 +153,7 @@ def test_never_reinforced_fades_in_five_runs(conn):
     sid = _add_session(conn)
     _add_pattern(conn, strength=0.5)
     for _ in range(5):
-        consolidate.apply_ops(conn, _ops(), [sid])
+        Consolidator(conn).apply_ops(_ops(), [sid])
     assert conn.execute("SELECT status FROM patterns").fetchone()["status"] == "faded"
 
 
@@ -165,8 +165,7 @@ def test_last_change_recorded_per_event(conn):
     oid_i = _add_obs(conn, sid, "issue")
     oid_n = _add_obs(conn, sid, "issue")
     oid_r = _add_obs(conn, sid, "issue")
-    consolidate.apply_ops(
-        conn, _ops(matches=[{"observation_id": oid_i, "pattern_id": p_reinf},
+    Consolidator(conn).apply_ops(_ops(matches=[{"observation_id": oid_i, "pattern_id": p_reinf},
                             {"observation_id": oid_r, "pattern_id": p_relapse}],
                    new_patterns=[{"statement": "p_new", "dimension": "volley",
                                   "observation_ids": [oid_n]}]), [sid])
@@ -185,12 +184,12 @@ def test_list_patterns_includes_tag(conn):
     conn.execute("INSERT INTO patterns (statement,dimension,strength,status,reinforced_count,last_change) VALUES ('c','slice',0.5,'active',1,'new')")
     conn.execute("INSERT INTO patterns (statement,dimension,strength,status,last_change) VALUES ('d','volley',0.8,'resolved','resolved')")
     conn.execute("INSERT INTO patterns (statement,dimension,strength,status,last_change) VALUES ('e','forehand',0.55,'resolving','improving')")
-    tags = {p["statement"]: p["tag"] for p in memory.list_patterns(conn)}
+    tags = {p["statement"]: p["tag"] for p in Memory(conn).list_patterns()}
     assert tags == {"a": "reinforced", "b": "fading", "c": "new", "d": "resolved", "e": "resolving"}
 
 
 def test_get_scores_overall_mean_and_no_focus(conn):
-    s = memory.get_scores(conn)
+    s = Memory(conn).get_scores()
     assert len(s["dimensions"]) == 6
     assert s["overall"] == 50.0
     assert s["focus"] is None
@@ -202,22 +201,22 @@ def test_current_focus_lowest_scoring_with_strong_pattern(conn):
     conn.execute("UPDATE dimension_scores SET score=60 WHERE dimension='serve'")
     conn.execute("INSERT INTO patterns (statement,dimension,strength,status) VALUES ('b','backhand',0.7,'active')")
     conn.execute("INSERT INTO patterns (statement,dimension,strength,status) VALUES ('s','serve',0.7,'active')")
-    assert memory.current_focus(conn) == "backhand"
+    assert Memory(conn).current_focus() == "backhand"
 
 
 def test_current_focus_ignores_weak_patterns(conn):
     conn.execute("INSERT INTO patterns (statement,dimension,strength,status) VALUES ('b','backhand',0.4,'active')")
-    assert memory.current_focus(conn) is None
+    assert Memory(conn).current_focus() is None
 
 
 def test_list_patterns_hides_faded_by_default(conn):
     conn.execute("INSERT INTO patterns (statement,dimension,strength,status) VALUES ('a','serve',0.7,'active')")
     conn.execute("INSERT INTO patterns (statement,dimension,strength,status) VALUES ('f','volley',0.1,'faded')")
     conn.execute("INSERT INTO patterns (statement,dimension,strength,status,evidence_json) VALUES ('r','slice',0.8,'resolved','[1,2]')")
-    default = memory.list_patterns(conn)
+    default = Memory(conn).list_patterns()
     assert {p["statement"] for p in default} == {"a", "r"}
     assert default[0]["strength"] >= default[-1]["strength"]
-    with_faded = memory.list_patterns(conn, include_faded=True)
+    with_faded = Memory(conn).list_patterns(include_faded=True)
     assert {p["statement"] for p in with_faded} == {"a", "f", "r"}
     assert next(p for p in default if p["statement"] == "r")["seen"] == 2
 

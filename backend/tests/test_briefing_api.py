@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from app import db, qwen
+from app import qwen
 
 
 def _fake_obs(prompt, *, system=None, model=None, thinking=False):

@@ -6,7 +6,8 @@ import json
 
 import pytest
 
-from app import ingest, qwen
+from app import qwen
+from app.sessions import EpisodicStore
 
 FAKE_EXTRACTION = json.dumps(
     [
@@ -139,25 +140,25 @@ def test_different_note_is_not_flagged(client, fake_qwen_ok):
 
 
 def test_week_streak_counts_consecutive_weeks(client):
-    from app import db, sessions
+    from app import db
 
     conn = db.connect()
     for d in ["2026-07-01", "2026-06-24", "2026-06-17"]:  # three consecutive weeks (7 days apart)
         conn.execute("INSERT INTO sessions (raw_note, played_at, status) VALUES ('n', ?, 'ingested')", (d,))
     conn.commit()
-    assert sessions.week_streak(conn) == 3
+    assert EpisodicStore(conn).week_streak() == 3
     # an isolated session weeks earlier does not extend the current streak
     conn.execute("INSERT INTO sessions (raw_note, played_at, status) VALUES ('n', '2026-05-27', 'ingested')")
     conn.commit()
-    assert sessions.week_streak(conn) == 3
+    assert EpisodicStore(conn).week_streak() == 3
     conn.close()
 
 
 def test_week_streak_zero_when_empty(client):
-    from app import db, sessions
+    from app import db
 
     conn = db.connect()
-    assert sessions.week_streak(conn) == 0
+    assert EpisodicStore(conn).week_streak() == 0
     conn.close()
 
 

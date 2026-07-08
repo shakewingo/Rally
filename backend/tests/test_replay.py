@@ -4,7 +4,8 @@ with synthetic typed observations — no live LLM. Validates the two ground-trut
 
 import pytest
 
-from app import config, consolidate, db
+from app import config, db
+from app.consolidate import Consolidator
 
 
 @pytest.fixture
@@ -32,7 +33,7 @@ def _run_new(conn, evidence_type):
     """One session that births a new pattern from a single observation; returns its id."""
     sid = _session(conn)
     oid = _obs(conn, sid, evidence_type)
-    consolidate.apply_ops(conn, {"matches": [], "session_ratings": {},
+    Consolidator(conn).apply_ops({"matches": [], "session_ratings": {},
                                  "new_patterns": [{"statement": "p", "dimension": "general",
                                                    "observation_ids": [oid]}]}, [sid])
     return conn.execute("SELECT id FROM patterns ORDER BY id DESC LIMIT 1").fetchone()["id"]
@@ -42,7 +43,7 @@ def _run_match(conn, pid, evidence_type, recurrence=0):
     """One session whose observation matches an existing pattern."""
     sid = _session(conn)
     oid = _obs(conn, sid, evidence_type, recurrence)
-    consolidate.apply_ops(conn, {"matches": [{"observation_id": oid, "pattern_id": pid}],
+    Consolidator(conn).apply_ops({"matches": [{"observation_id": oid, "pattern_id": pid}],
                                  "new_patterns": [], "session_ratings": {}}, [sid])
 
 

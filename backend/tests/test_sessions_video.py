@@ -4,7 +4,8 @@ import json
 
 import pytest
 
-from app import db, ingest, sessions
+from app import db, ingest
+from app.sessions import EpisodicStore
 
 FAKE_VL = json.dumps([{"stroke": "serve", "outcome": "flat, wide", "confidence": 0.8, "source_ref": "00:01-00:04"}])
 URL = "https://cdn.example.com/swing.mp4"
@@ -23,8 +24,8 @@ def conn(tmp_path, monkeypatch):
 
 def test_log_video_session_ingests(conn, monkeypatch):
     monkeypatch.setattr(ingest, "extract_video", lambda url: (ingest.parse_observations(FAKE_VL), "qwen3-vl-plus"))
-    sid = sessions.log_video_session(conn, URL, "2026-07-06")
-    row = sessions.get_session(conn, sid)
+    sid = EpisodicStore(conn).log_video_session(URL, "2026-07-06")
+    row = EpisodicStore(conn).get_session(sid)
     assert row["source"] == "video"
     assert row["media_ref"] == URL
     assert row["raw_note"] == ""
@@ -39,8 +40,8 @@ def test_log_video_session_raw_fallback_on_failure(conn, monkeypatch):
         raise RuntimeError("VL unreachable")
 
     monkeypatch.setattr(ingest, "extract_video", boom)
-    sid = sessions.log_video_session(conn, URL, None)
-    row = sessions.get_session(conn, sid)
+    sid = EpisodicStore(conn).log_video_session(URL, None)
+    row = EpisodicStore(conn).get_session(sid)
     assert row["status"] == "failed"
     assert row["media_ref"] == URL  # clip link kept for retry
     assert row["observations"] == []
@@ -50,15 +51,15 @@ def test_log_video_session_raw_fallback_on_failure(conn, monkeypatch):
 def test_find_duplicates_ignores_video_rows(conn, monkeypatch):
     # Two video sessions both have raw_note='' — they must NOT be flagged as text duplicates.
     monkeypatch.setattr(ingest, "extract_video", lambda url: ([], "qwen3-vl-plus"))
-    sessions.log_video_session(conn, URL, None)
-    sessions.log_video_session(conn, "https://cdn.example.com/other.mp4", None)
-    assert sessions.find_duplicates(conn, "") == []
+    EpisodicStore(conn).log_video_session(URL, None)
+    EpisodicStore(conn).log_video_session("https://cdn.example.com/other.mp4", None)
+    assert EpisodicStore(conn).find_duplicates("") == []
 
 
 def test_find_duplicate_media_matches_same_url(conn, monkeypatch):
     monkeypatch.setattr(ingest, "extract_video", lambda url: ([], "qwen3-vl-plus"))
-    sessions.log_video_session(conn, URL, "2026-07-06")
-    dups = sessions.find_duplicate_media(conn, URL)
+    EpisodicStore(conn).log_video_session(URL, "2026-07-06")
+    dups = EpisodicStore(conn).find_duplicate_media(URL)
     assert len(dups) == 1
     assert dups[0]["played_at"] == "2026-07-06"
-    assert sessions.find_duplicate_media(conn, "https://cdn.example.com/nope.mp4") == []
+    assert EpisodicStore(conn).find_duplicate_media("https://cdn.example.com/nope.mp4") == []

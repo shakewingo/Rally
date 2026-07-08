@@ -4,7 +4,9 @@ import json
 
 import pytest
 
-from app import briefing, config, db, memory, qwen
+from app import config, db, qwen
+from app.agent import MemoryAgent
+from app.memory import Memory
 
 
 @pytest.fixture
@@ -26,7 +28,7 @@ def test_recent_score_deltas(conn):
     conn.execute("INSERT INTO score_history (session_id, dimension, score) VALUES (?, 'backhand', 50)", (sid,))
     conn.execute("INSERT INTO score_history (session_id, dimension, score) VALUES (?, 'backhand', 44)", (sid,))
     conn.execute("INSERT INTO score_history (session_id, dimension, score) VALUES (?, 'serve', 70)", (sid,))
-    deltas = memory.recent_score_deltas(conn)
+    deltas = Memory(conn).recent_score_deltas()
     assert deltas["backhand"] == -6.0
     assert deltas["serve"] == 0.0     # only one point
     assert deltas["volley"] == 0.0    # no points
@@ -43,7 +45,7 @@ def test_assemble_context(conn):
     conn.execute("INSERT INTO score_history (session_id, dimension, score) VALUES (?, 'backhand', 42)", (sid,))
     conn.execute("INSERT INTO score_history (session_id, dimension, score) VALUES (?, 'backhand', 38)", (sid,))
 
-    ctx = briefing.assemble_context(conn)
+    ctx = Memory(conn).briefing_context()
     statements = [p["statement"] for p in ctx["patterns"]]
     assert statements == ["slice floats long", "weak second serve"]   # strength desc, active only
     assert "old thing" not in statements                              # faded excluded
@@ -58,7 +60,7 @@ def test_assemble_context(conn):
 def test_briefing_packet_renders_without_raw_notes(conn):
     _add_session(conn)
     conn.execute("INSERT INTO patterns (statement,dimension,strength,status) VALUES ('slice floats long','backhand',0.82,'active')")
-    text = qwen.render_prompt("briefing_user.jinja", ctx=briefing.assemble_context(conn))
+    text = qwen.render_prompt("briefing_user.jinja", ctx=Memory(conn).briefing_context())
     assert "slice floats long" in text
     assert "backhand" in text
     assert isinstance(text, str)
@@ -72,7 +74,7 @@ def test_generate_briefing_stores_and_returns(conn, monkeypatch):
     _add_session(conn)
     conn.execute("INSERT INTO patterns (statement,dimension,strength,status,evidence_json) VALUES ('slice floats long','backhand',0.82,'active','[1,2]')")
     monkeypatch.setattr(qwen, "chat", _fake_brief)
-    out = briefing.generate_briefing(conn)
+    out = MemoryAgent(conn).brief()
     assert out["content"].startswith("Focus on your backhand")
     assert out["grounded_in"]["patterns"][0]["seen"] == 2
     assert isinstance(out["briefing_id"], int)
@@ -82,10 +84,10 @@ def test_generate_briefing_stores_and_returns(conn, monkeypatch):
 
 
 def test_latest_briefing(conn, monkeypatch):
-    assert briefing.latest_briefing(conn) is None
+    assert MemoryAgent(conn).latest_brief() is None
     _add_session(conn)
     monkeypatch.setattr(qwen, "chat", _fake_brief)
-    briefing.generate_briefing(conn)
-    latest = briefing.latest_briefing(conn)
+    MemoryAgent(conn).brief()
+    latest = MemoryAgent(conn).latest_brief()
     assert latest["content"].startswith("Focus on your backhand")
     assert "grounded_in" in latest
