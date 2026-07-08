@@ -100,6 +100,31 @@ class Memory:
             out[dim] = round(rows[0]["score"] - rows[1]["score"], 1) if len(rows) >= 2 else 0.0
         return out
 
+    def list_concepts(self) -> list[dict]:
+        """The emergent mechanism tree: framework concepts, each with its member patterns.
+
+        Concepts are the framework-axis nodes (§6); members are the patterns clustered
+        into them. Ordered by framework then strength so the Scout Report renders a stable
+        framework ▸ concept ▸ pattern tree.
+        """
+        out = []
+        for c in self.conn.execute(
+            "SELECT id, label, framework, strength, valence_state, status, last_change "
+            "FROM concepts ORDER BY framework, strength DESC, id"
+        ).fetchall():
+            concept = dict(c)
+            concept["strength"] = round(concept["strength"], 2)
+            concept["members"] = [
+                {"id": p["id"], "statement": p["statement"], "dimension": p["dimension"],
+                 "strength": round(p["strength"], 2), "status": p["status"]}
+                for p in self.conn.execute(
+                    "SELECT id, statement, dimension, strength, status FROM patterns "
+                    "WHERE concept_id=? ORDER BY strength DESC, id", (concept["id"],)
+                )
+            ]
+            out.append(concept)
+        return out
+
     def briefing_context(self) -> dict:
         """The bounded memory packet the briefing reasons over (no raw notes) — §4.1.
 

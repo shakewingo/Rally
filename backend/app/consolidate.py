@@ -20,7 +20,7 @@ import re
 import sqlite3
 
 from . import config, qwen
-from .models import DIMENSIONS, LIFECYCLE_STATUSES, STROKES, Change, Evidence, Status
+from .models import DIMENSIONS, FRAMEWORKS, LIFECYCLE_STATUSES, STROKES, Change, Evidence, Status
 
 
 class ConsolidationError(ValueError):
@@ -231,6 +231,119 @@ class Consolidator:
                 "INSERT INTO score_history (session_id, dimension, score) VALUES (?, ?, ?)",
                 (score_session_id, dimension, score),
             )
+
+    # ── Slow loop (§6): cluster unclustered patterns into framework concepts ──────
+    def should_run_concepts(self) -> bool:
+        """Trigger = OR(sessions since last concept run >= N, unclustered active >= MIN)."""
+        row = self.conn.execute("SELECT MAX(id) AS m FROM sessions").fetchone()
+        max_sid = row["m"] or 0
+        since = max_sid - self._get_concept_cursor()
+        unclustered = self.conn.execute(
+            "SELECT COUNT(*) AS n FROM patterns WHERE concept_id IS NULL AND status='active'"
+        ).fetchone()["n"]
+        return since >= config.CONCEPT_CADENCE_N or unclustered >= config.CONCEPT_UNCLUSTERED_MIN
+
+    def run_concepts(self) -> dict:
+        """Cluster currently-unclustered patterns into concepts docked to frameworks (§6).
+
+        Returns {run_id, status, diff:{assigned, created}}. No unclustered patterns →
+        a no-op (no LLM call). LLM/parse failure → logged 'failed', the concept graph and
+        cursor left untouched (retryable). Concept identity is preserved: existing concepts
+        are only added to, never rewritten (v1 = assign + new_concept; no merge/split).
+        """
+        unclustered = self._load_unclustered_patterns()
+        if not unclustered:
+            return {"run_id": None, "status": "ok", "diff": {"assigned": 0, "created": 0}}
+        concepts = self._load_concepts()
+        try:
+            ops = propose_concept_ops(unclustered, concepts)
+        except Exception as e:  # LLM/parse failure — never corrupt the graph
+            run_id = self._log_concept_run(len(unclustered), {}, status="failed", error=str(e))
+            return {"run_id": run_id, "status": "failed", "diff": {"assigned": 0, "created": 0}}
+        diff = self.apply_concept_ops(ops)
+        run_id = self._log_concept_run(len(unclustered), diff, status="ok")
+        self._set_concept_cursor(self.conn.execute("SELECT MAX(id) AS m FROM sessions").fetchone()["m"] or 0)
+        return {"run_id": run_id, "status": "ok", "diff": diff}
+
+    def apply_concept_ops(self, ops: dict) -> dict:
+        """Apply concept ops mechanically (§6.2). new_concept creates + assigns members;
+        assign links a still-unclustered pattern to an existing concept (assignment is
+        sticky — a pattern already clustered is never moved). Touched concepts have their
+        noisy-OR strength + valence_state recomputed from members."""
+        touched: set[int] = set()
+        created = 0
+        for nc in ops["new_concept"]:
+            cid = self.conn.execute(
+                "INSERT INTO concepts (label, framework, last_change) VALUES (?, ?, ?)",
+                (nc["label"], nc["framework"], "new"),
+            ).lastrowid
+            for pid in nc["pattern_ids"]:
+                self.conn.execute(
+                    "UPDATE patterns SET concept_id=? WHERE id=? AND concept_id IS NULL", (cid, pid)
+                )
+            created += 1
+            touched.add(cid)
+
+        assigned = 0
+        for a in ops["assign"]:
+            cur = self.conn.execute(
+                "UPDATE patterns SET concept_id=? WHERE id=? AND concept_id IS NULL",
+                (a["concept_id"], a["pattern_id"]),
+            )
+            if cur.rowcount:
+                assigned += 1
+                touched.add(a["concept_id"])
+
+        for cid in touched:
+            self._recompute_concept(cid)
+        return {"assigned": assigned, "created": created}
+
+    def _recompute_concept(self, concept_id: int) -> None:
+        members = self.conn.execute(
+            "SELECT strength, status, last_change FROM patterns WHERE concept_id=?", (concept_id,)
+        ).fetchall()
+        if not members:
+            return
+        strength = noisy_or([m["strength"] for m in members])
+        valence = concept_valence([dict(m) for m in members])
+        status = Status.ACTIVE if any(
+            m["status"] in (Status.ACTIVE, Status.RESOLVING) for m in members
+        ) else Status.FADED
+        self.conn.execute(
+            "UPDATE concepts SET strength=?, valence_state=?, status=?, last_change='assigned' WHERE id=?",
+            (strength, valence, status, concept_id),
+        )
+
+    def _load_unclustered_patterns(self) -> list[dict]:
+        placeholders = ",".join("?" for _ in LIFECYCLE_STATUSES)
+        rows = self.conn.execute(
+            f"SELECT id, statement, dimension, strength, status FROM patterns "
+            f"WHERE concept_id IS NULL AND status IN ({placeholders}) ORDER BY id",
+            list(LIFECYCLE_STATUSES),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def _load_concepts(self) -> list[dict]:
+        rows = self.conn.execute("SELECT id, label, framework FROM concepts ORDER BY id").fetchall()
+        return [dict(r) for r in rows]
+
+    def _get_concept_cursor(self) -> int:
+        row = self.conn.execute("SELECT value FROM meta WHERE key='concept_cursor'").fetchone()
+        return int(row["value"]) if row else 0
+
+    def _set_concept_cursor(self, value: int) -> None:
+        self.conn.execute(
+            "INSERT INTO meta (key, value) VALUES ('concept_cursor', ?) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            (str(value),),
+        )
+
+    def _log_concept_run(self, scanned, ops_applied, status="ok", error=None) -> int:
+        cur = self.conn.execute(
+            "INSERT INTO concept_runs (patterns_scanned, ops_json, status, error) VALUES (?, ?, ?, ?)",
+            (scanned, json.dumps(ops_applied), status, error),
+        )
+        return cur.lastrowid
 
 
 # ── Propose — one Qwen call links observations to patterns (§5 contract) ──────
@@ -474,3 +587,101 @@ def _merge_evidence(evidence_json, session_ids) -> list[int]:
 
 def _zero() -> dict:
     return {k: 0 for k in _DIFF_KEYS}
+
+
+# ── Concept consolidation (§6) — slow loop: cluster patterns into framework concepts ──
+
+def propose_concept_ops(patterns: list[dict], concepts: list[dict]) -> dict:
+    """Ask Qwen to cluster unclustered patterns into framework concepts; validated ops."""
+    reply = qwen.chat(
+        qwen.render_prompt("concept_user.jinja", patterns=patterns, concepts=concepts),
+        system=qwen.render_prompt("concept_system.jinja", frameworks=list(FRAMEWORKS)),
+        model=config.QWEN_CHAT_MODEL,
+    )
+    return parse_concept_ops(reply, {p["id"] for p in patterns}, {c["id"] for c in concepts})
+
+
+def parse_concept_ops(raw: str, known_pattern_ids: set[int], known_concept_ids: set[int]) -> dict:
+    """Parse the slow-loop model output into validated concept ops (§6.2).
+
+    `assign` links an unclustered pattern to an EXISTING concept; `new_concept` groups
+    patterns into a fresh concept docked to a fixed framework. Unknown pattern/concept
+    ids and non-fixed frameworks are dropped (the model can only touch what it saw).
+    """
+    text = _strip_fences(raw)
+    try:
+        data = json.loads(text)
+    except (json.JSONDecodeError, TypeError) as e:
+        raise ConsolidationError(f"not JSON: {e}") from e
+    if not isinstance(data, dict):
+        raise ConsolidationError("expected a JSON object")
+    return {
+        "assign": _clean_assign(data.get("assign"), known_pattern_ids, known_concept_ids),
+        "new_concept": _clean_new_concepts(data.get("new_concept"), known_pattern_ids),
+    }
+
+
+def _clean_assign(value: object, known_pattern_ids: set[int], known_concept_ids: set[int]) -> list[dict]:
+    """pattern→existing-concept links; both ids known, one assignment per pattern."""
+    if not isinstance(value, list):
+        return []
+    out, seen = [], set()
+    for item in value:
+        if not isinstance(item, dict):
+            continue
+        try:
+            pid, cid = int(item.get("pattern_id")), int(item.get("concept_id"))
+        except (TypeError, ValueError):
+            continue
+        if pid in known_pattern_ids and cid in known_concept_ids and pid not in seen:
+            seen.add(pid)
+            out.append({"pattern_id": pid, "concept_id": cid})
+    return out
+
+
+def _clean_new_concepts(value: object, known_pattern_ids: set[int]) -> list[dict]:
+    """New concepts; framework must be fixed, >= CONCEPT_NEW_MIN_MEMBERS known patterns,
+    each pattern used by at most one new concept."""
+    if not isinstance(value, list):
+        return []
+    out, used = [], set()
+    for item in value:
+        if not isinstance(item, dict):
+            continue
+        label = str(item.get("label", "")).strip()
+        framework = str(item.get("framework", "")).strip().lower()
+        if not label or framework not in FRAMEWORKS:
+            continue
+        pids = [p for p in _clean_int_ids(item.get("pattern_ids"), known_pattern_ids) if p not in used]
+        if len(pids) < config.CONCEPT_NEW_MIN_MEMBERS:
+            continue
+        used.update(pids)
+        out.append({"label": label, "framework": framework, "pattern_ids": pids})
+    return out
+
+
+def noisy_or(strengths: list[float]) -> float:
+    """Probabilistic union of member strengths: 1 - Π(1 - s). Empty → 0.0 (§6.3).
+
+    Many cross-stroke instances of one mechanism combine into a strong concept — a
+    limiter mentioned across forehand, backhand and serve reads as real even when each
+    single pattern is mild.
+    """
+    product = 1.0
+    for s in strengths:
+        product *= (1.0 - s)
+    return round(1.0 - product, 6)
+
+
+def concept_valence(members: list[dict]) -> str:
+    """Derive a concept's valence_state from its member patterns' lifecycle (§6.3):
+    a relapsed member → 'regressed'; any active → 'weakness'; any resolving → 'improving';
+    else (all resolved/faded) → 'consolidated'."""
+    if any(m.get("last_change") == Change.RELAPSED for m in members):
+        return "regressed"
+    statuses = {m["status"] for m in members}
+    if Status.ACTIVE in statuses:
+        return "weakness"
+    if Status.RESOLVING in statuses:
+        return "improving"
+    return "consolidated"

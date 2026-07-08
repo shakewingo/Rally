@@ -133,6 +133,18 @@ def consolidate_endpoint(agent: MemoryAgent = Depends(get_agent)):
     return agent.consolidator.run()
 
 
+@app.post("/api/concepts/consolidate")
+def consolidate_concepts_endpoint(agent: MemoryAgent = Depends(get_agent)):
+    """Slow loop: cluster unclustered patterns into framework concepts; returns the diff."""
+    return agent.consolidator.run_concepts()
+
+
+@app.get("/api/concepts")
+def get_concepts(agent: MemoryAgent = Depends(get_agent)):
+    """The emergent framework → concept → pattern tree (Scout Report hierarchy)."""
+    return agent.memory.list_concepts()
+
+
 @app.get("/api/patterns")
 def get_patterns(include_faded: bool = False, agent: MemoryAgent = Depends(get_agent)):
     """Scouting Report: active + resolved patterns (faded hidden unless include_faded)."""

@@ -57,5 +57,10 @@ RESOLVE_IMPROVEMENTS_K = 2   # improvements to confirm a weakness resolved
 RESOLVE_SILENT_RUNS_S = 2    # runs with no fresh issue to confirm resolved
 REMINDER_ONLY_DECAY_M = 3    # reminder-only runs before a held pattern starts to fade
 
+# --- Slow loop: concept consolidation (redesign §6) ---
+CONCEPT_CADENCE_N = 5        # run the slow loop every N sessions ...
+CONCEPT_UNCLUSTERED_MIN = 3  # ... OR when this many active patterns are still unclustered
+CONCEPT_NEW_MIN_MEMBERS = 1  # min patterns to spawn a new concept (v1: no merge/split)
+
 # --- Briefing  ---
 BRIEFING_TOP_PATTERNS = 8   # top active patterns (by strength) fed to the briefing

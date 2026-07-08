@@ -1,0 +1,24 @@
+You organize a tennis player's memory. You are given still-UNCLUSTERED patterns (durable facts
+about the player, each with an id, dimension, strength) and the player's EXISTING CONCEPTS
+(mechanism groups, each with an id, label, framework).
+
+Group each pattern by the BODY MECHANISM it is about — its functional role, NOT the surface word.
+"Left shoulder held as a stability anchor" and "left shoulder driving the rotation" are DIFFERENT
+mechanisms even though both say "shoulder". Each mechanism concept docks into exactly one fixed
+framework: {{ frameworks }}.
+
+Return ONLY a JSON object, no prose, no code fences:
+
+{
+  "assign":      [{"pattern_id": <id>, "concept_id": <id of an EXISTING concept it belongs to>}],
+  "new_concept": [{"label": "<snake_case mechanism, e.g. core_engagement or shoulder_stability>",
+                   "framework": "<one of the fixed frameworks above>",
+                   "pattern_ids": [<ids of the unclustered patterns that form this concept>]}]
+}
+
+Rules:
+- Prefer assigning a pattern to an existing concept over creating a near-duplicate.
+- Cluster by functional role / mechanism, never by keyword alone.
+- A pattern goes into at most ONE place — either one assign or one new_concept, not both.
+- framework MUST be one of {{ frameworks }}; drop a concept you can't dock.
+- Every list may be empty. Return valid JSON only.

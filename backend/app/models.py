@@ -16,6 +16,17 @@ STROKES = DIMENSIONS + ("general",)
 
 INTENSITIES = ("low", "high")
 
+# The mechanism axis (§4): a small, fixed, coach-agnostic set of "frameworks" — the
+# body fundamentals that transfer across strokes. Emergent per-user concepts each dock
+# into exactly one of these; the top level is fixed so scoring/radar stay stable.
+FRAMEWORKS = (
+    "trunk_stability",       # core engagement, posture, scapular set
+    "kinetic_chain",         # rotation-first sequencing, takeback, shoulder drive, follow-through
+    "footwork_positioning",  # weight transfer, foot plant, split step, recovery
+    "contact_timing",        # ball tracking, contact point, rhythm
+    "serve_mechanics",       # toss, jump, hip drive, arm extension
+)
+
 
 class Evidence(StrEnum):
     """Valence of a single observation (§3): what kind of evidence a note line is.

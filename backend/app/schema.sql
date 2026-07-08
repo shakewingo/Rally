@@ -60,6 +60,22 @@ CREATE TABLE IF NOT EXISTS patterns (
     runs_since_last_issue INTEGER NOT NULL DEFAULT 0 -- runs with no fresh issue (drives reminder-fade + silent-resolve)
 );
 
+-- ============ Tier 2.5: concepts (emergent framework-axis nodes; derived) ============
+-- Patterns (mechanism instances) cluster into concepts, each docked to one of the fixed
+-- FRAMEWORKS (§4, §6). Concept strength/valence are aggregated from member patterns; the
+-- concept graph is a derived view over patterns and can be wiped + re-derived at any time.
+
+CREATE TABLE IF NOT EXISTS concepts (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    label         TEXT NOT NULL,                  -- slug, e.g. 'core_engagement'
+    framework     TEXT NOT NULL,                  -- one of the fixed FRAMEWORKS
+    strength      REAL NOT NULL DEFAULT 0.5,      -- noisy-OR of member pattern strengths (derived)
+    valence_state TEXT NOT NULL DEFAULT 'weakness', -- weakness | improving | consolidated | regressed
+    status        TEXT NOT NULL DEFAULT 'active', -- active | faded (aggregated from members)
+    last_change   TEXT,                           -- latest concept run's event: new | assigned
+    created_at    TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 -- ============ Tier 3: derived state (recomputable) ============
 
 CREATE TABLE IF NOT EXISTS dimension_scores (
@@ -108,11 +124,23 @@ CREATE TABLE IF NOT EXISTS consolidation_runs (
     error        TEXT
 );
 
+-- Slow-loop provenance: every concept-consolidation run is logged (§6.1). Replaying
+-- concept_runs from empty reproduces the concept graph — auditable, replayable, zero loss.
+CREATE TABLE IF NOT EXISTS concept_runs (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    started_at       TEXT NOT NULL DEFAULT (datetime('now')),
+    patterns_scanned INTEGER NOT NULL DEFAULT 0,
+    ops_json         TEXT NOT NULL DEFAULT '{}',  -- {assign:[], new_concept:[]} as applied
+    status           TEXT NOT NULL DEFAULT 'ok',  -- 'ok' | 'failed'
+    error            TEXT
+);
+
 CREATE TABLE IF NOT EXISTS meta (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
 INSERT OR IGNORE INTO meta (key, value) VALUES ('consolidation_cursor', '0');
+INSERT OR IGNORE INTO meta (key, value) VALUES ('concept_cursor', '0');
 
 -- Seed the six fixed dimensions so the dashboard renders from day one.
 INSERT OR IGNORE INTO dimension_scores (dimension) VALUES
