@@ -12,19 +12,33 @@ from app.consolidate import Consolidator, ConsolidationError
 from app.models import Change, Status
 
 
-# ── noisy_or ──────────────────────────────────────────────────────────────────
+# ── concept_severity (mean of members; resolved counted ~0) ──────────────────────
 
-def test_noisy_or_empty_is_zero():
-    assert Consolidator.noisy_or([]) == 0.0
-
-
-def test_noisy_or_single_is_itself():
-    assert Consolidator.noisy_or([0.7]) == pytest.approx(0.7)
+def _m(severity, status=Status.ACTIVE):
+    return {"severity": severity, "status": status}
 
 
-def test_noisy_or_combines_toward_one():
-    assert Consolidator.noisy_or([0.5, 0.5]) == pytest.approx(0.75)
-    assert Consolidator.noisy_or([0.5, 0.5, 0.5]) == pytest.approx(0.875)
+def test_concept_severity_empty_is_zero():
+    assert Consolidator.concept_severity([]) == 0.0
+
+
+def test_concept_severity_is_mean_of_members():
+    assert Consolidator.concept_severity([_m(0.7)]) == pytest.approx(0.7)
+    assert Consolidator.concept_severity([_m(0.5), _m(0.5)]) == pytest.approx(0.5)
+    assert Consolidator.concept_severity([_m(0.6), _m(0.3)]) == pytest.approx(0.45)
+
+
+def test_concept_severity_counts_resolved_as_zero():
+    # a fixed member drags the concept down, not up — resolving lowers severity
+    assert Consolidator.concept_severity(
+        [_m(0.6), _m(0.4, Status.RESOLVED)]
+    ) == pytest.approx(0.3)  # (0.6 + 0) / 2
+
+
+def test_concept_severity_keeps_faded_low_value():
+    assert Consolidator.concept_severity(
+        [_m(0.6), _m(0.2, Status.FADED)]
+    ) == pytest.approx(0.4)  # (0.6 + 0.2) / 2
 
 
 # ── concept_valence ─────────────────────────────────────────────────────────────
@@ -88,10 +102,10 @@ def test_parse_garbage_raises():
 
 # ── Consolidator.run_concepts (real SQLite, qwen faked) ──────────────────────────
 
-def _add_pattern(conn, statement, dimension="general", strength=0.5, status=Status.ACTIVE):
+def _add_pattern(conn, statement, dimension="general", severity=0.5, status=Status.ACTIVE):
     return conn.execute(
-        "INSERT INTO patterns (statement, dimension, strength, status) VALUES (?, ?, ?, ?)",
-        (statement, dimension, strength, status),
+        "INSERT INTO patterns (statement, dimension, severity, status) VALUES (?, ?, ?, ?)",
+        (statement, dimension, severity, status),
     ).lastrowid
 
 
@@ -105,7 +119,7 @@ def test_run_concepts_noop_when_nothing_unclustered(conn):
     assert result["run_id"] is None
 
 
-def test_run_concepts_creates_concept_and_aggregates_strength(conn, monkeypatch):
+def test_run_concepts_creates_concept_and_aggregates_severity(conn, monkeypatch):
     p1 = _add_pattern(conn, "core is loose", "forehand", 0.5)
     p2 = _add_pattern(conn, "core loose on serve", "serve", 0.5)
     monkeypatch.setattr(qwen, "chat", _fake_reply({
@@ -117,7 +131,7 @@ def test_run_concepts_creates_concept_and_aggregates_strength(conn, monkeypatch)
     assert diff == {"assigned": 0, "created": 1}
     c = conn.execute("SELECT * FROM concepts").fetchone()
     assert c["label"] == "core_engagement" and c["framework"] == "trunk_stability"
-    assert c["strength"] == pytest.approx(0.75)  # noisy-OR of two 0.5 members
+    assert c["severity"] == pytest.approx(0.5)  # mean of two 0.5 members
     assert {r["concept_id"] for r in conn.execute("SELECT concept_id FROM patterns")} == {c["id"]}
 
 

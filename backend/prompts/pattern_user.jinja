@@ -7,7 +7,7 @@ NEW OBSERVATIONS (since last consolidation):
 
 CURRENT PATTERNS:
 {% for p in patterns %}
-{{ "id=%s [%s] strength=%.2f status=%s :: %s"|format(p.id, p.dimension, p.strength, p.status, p.statement) }}
+{{ "id=%s [%s] severity=%.2f status=%s :: %s"|format(p.id, p.dimension, p.severity, p.status, p.statement) }}
 {% else %}
 (none yet)
 {% endfor %}

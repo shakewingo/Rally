@@ -24,7 +24,7 @@ export interface Pattern {
   id: number
   statement: string
   dimension: string
-  strength: number
+  severity: number
   reinforced_count: number
   status: Status
   seen: number
@@ -73,7 +73,7 @@ export interface Briefing {
   grounded_in: {
     focus: string | null
     scores: { dimension: string; score: number; delta: number }[]
-    patterns: { statement: string; dimension: string; seen: number; strength: number }[]
+    patterns: { statement: string; dimension: string; seen: number; severity: number }[]
   }
   created_at?: string
 }

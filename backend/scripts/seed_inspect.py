@@ -52,12 +52,12 @@ def report(agent: MemoryAgent) -> None:
     """Print the derived memory state straight from the DB."""
     print("\n── SCOUT REPORT (patterns, incl. faded) ──")
     for p in agent.memory.list_patterns(include_faded=True):
-        print(f"  [{p['tag']:11}] {p['dimension']:11} s={p['strength']:.2f} seen={p['seen']} "
+        print(f"  [{p['tag']:11}] {p['dimension']:11} s={p['severity']:.2f} seen={p['seen']} "
               f"relapse={p['relapse_count']} :: {p['statement']}")
 
     print("\n── FRAMEWORK TREE (concepts) ──")
     for c in agent.memory.list_concepts():
-        print(f"  [{c['framework']:20}] {c['label']:26} s={c['strength']:.2f} {c['valence_state']}")
+        print(f"  [{c['framework']:20}] {c['label']:26} s={c['severity']:.2f} {c['valence_state']}")
         for m in c["members"]:
             print(f"        - ({m['dimension']}) {m['statement']}")
 

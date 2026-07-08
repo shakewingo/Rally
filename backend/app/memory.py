@@ -2,7 +2,7 @@
 
 `Memory` wraps a request-scoped connection and answers "what does Rally know" — the
 read side shared by the API (`main.py`), the briefing, and the dashboard. The WRITE
-side (consolidation strength math, decay, EWMA) lives in `consolidate.py`. Episodic
+side (consolidation severity math, decay, EWMA) lives in `consolidate.py`. Episodic
 truth is never touched here; patterns and scores are derived views (PLAN.md §4.1, §9).
 """
 
@@ -39,12 +39,12 @@ class Memory:
         self.conn = conn
 
     def list_patterns(self, include_faded: bool = False) -> list[dict]:
-        """Scouting Report data: active/resolving/resolved by default (faded hidden), strength desc."""
+        """Scouting Report data: active/resolving/resolved by default (faded hidden), severity desc."""
         statuses = (LIFECYCLE_STATUSES if include_faded
                     else (Status.ACTIVE, Status.RESOLVING, Status.RESOLVED))
         placeholders = ",".join("?" for _ in statuses)
         rows = self.conn.execute(
-            f"SELECT * FROM patterns WHERE status IN ({placeholders}) ORDER BY strength DESC, id DESC",
+            f"SELECT * FROM patterns WHERE status IN ({placeholders}) ORDER BY severity DESC, id DESC",
             statuses,
         ).fetchall()
         out = []
@@ -75,18 +75,18 @@ class Memory:
         return {"dimensions": dims, "overall": overall, "focus": self.current_focus()}
 
     def current_focus(self) -> str | None:
-        """Lowest-scoring dimension that has an active pattern ≥ FOCUS_MIN_STRENGTH."""
+        """Lowest-scoring dimension that has an active pattern ≥ FOCUS_MIN_SEVERITY."""
         row = self.conn.execute(
             """SELECT ds.dimension AS dimension
                FROM dimension_scores ds
                WHERE EXISTS (
                    SELECT 1 FROM patterns p
                    WHERE p.dimension = ds.dimension AND p.status = ?
-                     AND p.strength >= ?
+                     AND p.severity >= ?
                )
                ORDER BY ds.score ASC, ds.dimension ASC
                LIMIT 1""",
-            (Status.ACTIVE, config.FOCUS_MIN_STRENGTH),
+            (Status.ACTIVE, config.FOCUS_MIN_SEVERITY),
         ).fetchone()
         return row["dimension"] if row else None
 
@@ -104,22 +104,22 @@ class Memory:
         """The emergent mechanism tree: framework concepts, each with its member patterns.
 
         Concepts are the framework-axis nodes (§6); members are the patterns clustered
-        into them. Ordered by framework then strength so the Scout Report renders a stable
+        into them. Ordered by framework then severity so the Scout Report renders a stable
         framework ▸ concept ▸ pattern tree.
         """
         out = []
         for c in self.conn.execute(
-            "SELECT id, label, framework, strength, valence_state, status, last_change "
-            "FROM concepts ORDER BY framework, strength DESC, id"
+            "SELECT id, label, framework, severity, valence_state, status, last_change "
+            "FROM concepts ORDER BY framework, severity DESC, id"
         ).fetchall():
             concept = dict(c)
-            concept["strength"] = round(concept["strength"], 2)
+            concept["severity"] = round(concept["severity"], 2)
             concept["members"] = [
                 {"id": p["id"], "statement": p["statement"], "dimension": p["dimension"],
-                 "strength": round(p["strength"], 2), "status": p["status"]}
+                 "severity": round(p["severity"], 2), "status": p["status"]}
                 for p in self.conn.execute(
-                    "SELECT id, statement, dimension, strength, status FROM patterns "
-                    "WHERE concept_id=? ORDER BY strength DESC, id", (concept["id"],)
+                    "SELECT id, statement, dimension, severity, status FROM patterns "
+                    "WHERE concept_id=? ORDER BY severity DESC, id", (concept["id"],)
                 )
             ]
             out.append(concept)
@@ -128,10 +128,10 @@ class Memory:
     def briefing_context(self) -> dict:
         """The bounded memory packet the briefing reasons over (no raw notes) — §4.1.
 
-        Assembled, not dumped: top active patterns by strength + resolved wins + all six
+        Assembled, not dumped: top active patterns by severity + resolved wins + all six
         scores with deltas + current focus. ~1-2k tokens regardless of history length.
         """
-        patterns = self.list_patterns()  # active + resolving + resolved, strength desc
+        patterns = self.list_patterns()  # active + resolving + resolved, severity desc
         active = [p for p in patterns if p["status"] == Status.ACTIVE][: config.BRIEFING_TOP_PATTERNS]
         resolved = [p for p in patterns if p["status"] == Status.RESOLVED]
         scores = self.get_scores()
@@ -141,7 +141,7 @@ class Memory:
             "overall": scores["overall"],
             "patterns": [
                 {"statement": p["statement"], "dimension": p["dimension"],
-                 "seen": p["seen"], "strength": round(p["strength"], 2)}
+                 "seen": p["seen"], "severity": round(p["severity"], 2)}
                 for p in active
             ],
             "resolved": [

@@ -37,7 +37,7 @@ CREATE TABLE IF NOT EXISTS observations (
     source_ref    TEXT,                        -- pointer into the note/clip this came from
     evidence_type TEXT NOT NULL DEFAULT 'neutral',  -- issue|improvement|reminder|neutral (§3)
     recurrence_marker INTEGER NOT NULL DEFAULT 0,   -- note frames it as a return/regression
-    intensity     TEXT NOT NULL DEFAULT 'low'       -- low|high tone strength
+    intensity     TEXT NOT NULL DEFAULT 'low'       -- low|high tone severity
 );
 CREATE INDEX IF NOT EXISTS idx_observations_session ON observations(session_id);
 
@@ -47,7 +47,7 @@ CREATE TABLE IF NOT EXISTS patterns (
     id                 INTEGER PRIMARY KEY AUTOINCREMENT,
     statement          TEXT NOT NULL,          -- plain English, shown verbatim in UI
     dimension          TEXT NOT NULL,          -- forehand | backhand | slice | volley | serve | competition | general
-    strength           REAL NOT NULL DEFAULT 0.5,  -- decays unless reinforced
+    severity           REAL NOT NULL DEFAULT 0.5,  -- decays unless reinforced
     reinforced_count   INTEGER NOT NULL DEFAULT 1,
     evidence_json      TEXT NOT NULL DEFAULT '[]', -- sessions.id list supporting this pattern ("seen 4x" UI)
     created_at         TEXT NOT NULL DEFAULT (datetime('now')),
@@ -62,14 +62,14 @@ CREATE TABLE IF NOT EXISTS patterns (
 
 -- ============ Tier 2.5: concepts (emergent framework-axis nodes; derived) ============
 -- Patterns (mechanism instances) cluster into concepts, each docked to one of the fixed
--- FRAMEWORKS (§4, §6). Concept strength/valence are aggregated from member patterns; the
+-- FRAMEWORKS (§4, §6). Concept severity/valence are aggregated from member patterns; the
 -- concept graph is a derived view over patterns and can be wiped + re-derived at any time.
 
 CREATE TABLE IF NOT EXISTS concepts (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
     label         TEXT NOT NULL,                  -- slug, e.g. 'core_engagement'
     framework     TEXT NOT NULL,                  -- one of the fixed FRAMEWORKS
-    strength      REAL NOT NULL DEFAULT 0.5,      -- noisy-OR of member pattern strengths (derived)
+    severity      REAL NOT NULL DEFAULT 0.5,      -- noisy-OR of member pattern severities (derived)
     valence_state TEXT NOT NULL DEFAULT 'weakness', -- weakness | improving | consolidated | regressed
     status        TEXT NOT NULL DEFAULT 'active', -- active | faded (aggregated from members)
     last_change   TEXT,                           -- latest concept run's event: new | assigned

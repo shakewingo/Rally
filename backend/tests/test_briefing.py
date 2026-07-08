@@ -36,18 +36,18 @@ def test_recent_score_deltas(conn):
 
 def test_assemble_context(conn):
     sid = _add_session(conn)
-    # active patterns (strength desc, capped), a faded (excluded), a resolved (win)
-    conn.execute("INSERT INTO patterns (statement,dimension,strength,status,evidence_json) VALUES ('slice floats long','backhand',0.82,'active','[1,2,3,4,5]')")
-    conn.execute("INSERT INTO patterns (statement,dimension,strength,status) VALUES ('weak second serve','serve',0.6,'active')")
-    conn.execute("INSERT INTO patterns (statement,dimension,strength,status) VALUES ('old thing','volley',0.1,'faded')")
-    conn.execute("INSERT INTO patterns (statement,dimension,strength,status) VALUES ('net rushing fixed','volley',0.7,'resolved')")
+    # active patterns (severity desc, capped), a faded (excluded), a resolved (win)
+    conn.execute("INSERT INTO patterns (statement,dimension,severity,status,evidence_json) VALUES ('slice floats long','backhand',0.82,'active','[1,2,3,4,5]')")
+    conn.execute("INSERT INTO patterns (statement,dimension,severity,status) VALUES ('weak second serve','serve',0.6,'active')")
+    conn.execute("INSERT INTO patterns (statement,dimension,severity,status) VALUES ('old thing','volley',0.1,'faded')")
+    conn.execute("INSERT INTO patterns (statement,dimension,severity,status) VALUES ('net rushing fixed','volley',0.7,'resolved')")
     conn.execute("UPDATE dimension_scores SET score=38 WHERE dimension='backhand'")
     conn.execute("INSERT INTO score_history (session_id, dimension, score) VALUES (?, 'backhand', 42)", (sid,))
     conn.execute("INSERT INTO score_history (session_id, dimension, score) VALUES (?, 'backhand', 38)", (sid,))
 
     ctx = Memory(conn).briefing_context()
     statements = [p["statement"] for p in ctx["patterns"]]
-    assert statements == ["slice floats long", "weak second serve"]   # strength desc, active only
+    assert statements == ["slice floats long", "weak second serve"]   # severity desc, active only
     assert "old thing" not in statements                              # faded excluded
     assert ctx["patterns"][0]["seen"] == 5
     assert ctx["focus"] == "backhand"                                 # lowest score w/ active pattern >= 0.6
@@ -59,7 +59,7 @@ def test_assemble_context(conn):
 
 def test_briefing_packet_renders_without_raw_notes(conn):
     _add_session(conn)
-    conn.execute("INSERT INTO patterns (statement,dimension,strength,status) VALUES ('slice floats long','backhand',0.82,'active')")
+    conn.execute("INSERT INTO patterns (statement,dimension,severity,status) VALUES ('slice floats long','backhand',0.82,'active')")
     text = qwen.render_prompt("briefing_user.jinja", ctx=Memory(conn).briefing_context())
     assert "slice floats long" in text
     assert "backhand" in text
@@ -72,7 +72,7 @@ def _fake_brief(prompt, *, system=None, model=None, thinking=False):
 
 def test_generate_briefing_stores_and_returns(conn, monkeypatch):
     _add_session(conn)
-    conn.execute("INSERT INTO patterns (statement,dimension,strength,status,evidence_json) VALUES ('slice floats long','backhand',0.82,'active','[1,2]')")
+    conn.execute("INSERT INTO patterns (statement,dimension,severity,status,evidence_json) VALUES ('slice floats long','backhand',0.82,'active','[1,2]')")
     monkeypatch.setattr(qwen, "chat", _fake_brief)
     out = MemoryAgent(conn).brief()
     assert out["content"].startswith("Focus on your backhand")

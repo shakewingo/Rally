@@ -1,6 +1,6 @@
 UNCLUSTERED PATTERNS:
 {% for p in patterns %}
-{{ "id=%s [%s] strength=%.2f :: %s"|format(p.id, p.dimension, p.strength, p.statement) }}
+{{ "id=%s [%s] severity=%.2f :: %s"|format(p.id, p.dimension, p.severity, p.statement) }}
 {% else %}
 (none)
 {% endfor %}

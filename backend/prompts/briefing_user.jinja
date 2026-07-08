@@ -3,7 +3,7 @@ Current focus: {{ ctx.focus or 'none yet' }}
 
 PATTERNS (strongest first):
 {% for p in ctx.patterns %}
-- [{{ p.dimension }}] {{ p.statement }} (seen {{ p.seen }}x, strength {{ p.strength }})
+- [{{ p.dimension }}] {{ p.statement }} (seen {{ p.seen }}x, severity {{ p.severity }})
 {% else %}
 - (none yet - memory is still thin)
 {% endfor %}

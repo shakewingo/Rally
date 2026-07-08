@@ -8,13 +8,13 @@ import json
 from app import qwen
 
 
-def _seed_pattern(client, statement, dimension="forehand", strength=0.5):
+def _seed_pattern(client, statement, dimension="forehand", severity=0.5):
     # patterns are created by consolidation, but for a focused API test we insert directly
     from app import db
     conn = db.connect()
     pid = conn.execute(
-        "INSERT INTO patterns (statement, dimension, strength, status) VALUES (?, ?, ?, 'active')",
-        (statement, dimension, strength),
+        "INSERT INTO patterns (statement, dimension, severity, status) VALUES (?, ?, ?, 'active')",
+        (statement, dimension, severity),
     ).lastrowid
     conn.commit()
     conn.close()

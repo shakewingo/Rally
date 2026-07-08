@@ -46,11 +46,11 @@ FRONTEND_DIST = Path(__file__).resolve().parent.parent.parent / "frontend" / "di
 
 # --- Consolidation / decay (PLAN.md §4.1) — one tunable block ---
 DECAY_FACTOR = 0.85         # active, unreinforced patterns per run
-STRENGTHEN_BOOST = 0.3      # strength += BOOST × (1 − strength)
-FADE_FLOOR = 0.25           # strength below this → status 'faded'
-NEW_PATTERN_STRENGTH = 0.5  # a fresh pattern's starting strength
+STRENGTHEN_BOOST = 0.3      # severity += BOOST × (1 − severity)
+FADE_FLOOR = 0.25           # severity below this → status 'faded'
+NEW_PATTERN_SEVERITY = 0.5  # a fresh pattern's starting severity
 EWMA_ALPHA = 0.35           # score ← ALPHA × rating + (1 − ALPHA) × score
-FOCUS_MIN_STRENGTH = 0.6    # focus = lowest score with an active pattern ≥ this
+FOCUS_MIN_SEVERITY = 0.6    # focus = lowest score with an active pattern ≥ this
 
 # --- State machine gates (redesign §5.4) ---
 RESOLVE_IMPROVEMENTS_K = 2   # improvements to confirm a weakness resolved
@@ -63,4 +63,4 @@ CONCEPT_UNCLUSTERED_MIN = 3  # ... OR when this many active patterns are still u
 CONCEPT_NEW_MIN_MEMBERS = 1  # min patterns to spawn a new concept (v1: no merge/split)
 
 # --- Briefing  ---
-BRIEFING_TOP_PATTERNS = 8   # top active patterns (by strength) fed to the briefing
+BRIEFING_TOP_PATTERNS = 8   # top active patterns (by severity) fed to the briefing

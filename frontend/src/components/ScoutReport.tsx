@@ -4,7 +4,7 @@ import { TAG_STYLE, dimLabel } from '../types'
 
 function PatternCard({ p }: { p: Pattern }) {
   const tag = TAG_STYLE[p.tag] ?? TAG_STYLE.new
-  const pct = Math.round(p.strength * 100)
+  const pct = Math.round(p.severity * 100)
   const faded = p.status === 'faded'
   return (
     <div className="rounded-xl p-4" style={{ border: '1px solid var(--line)', opacity: faded ? 0.6 : 1 }}>

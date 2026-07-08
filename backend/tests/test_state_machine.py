@@ -10,10 +10,10 @@ from app import config
 from app.consolidate import Consolidator
 
 
-def _state(status="active", strength=0.5, reinforced=1, improvement=0, relapse=0, since=0):
+def _state(status="active", severity=0.5, reinforced=1, improvement=0, relapse=0, since=0):
     return {
         "status": status,
-        "strength": strength,
+        "severity": severity,
         "reinforced_count": reinforced,
         "improvement_count": improvement,
         "relapse_count": relapse,
@@ -60,7 +60,7 @@ def test_reduce_neutral_ignored_when_valenced_present():
 def test_issue_on_active_reinforces():
     r = Consolidator.pattern_transition(_state("active", 0.5, since=2), "issue", False)
     assert r["status"] == "active" and r["last_change"] == "reinforced"
-    assert r["strength"] == pytest.approx(0.65)
+    assert r["severity"] == pytest.approx(0.65)
     assert r["reinforced_count"] == 2
     assert r["runs_since_last_issue"] == 0
 
@@ -120,7 +120,7 @@ def test_improvement_revives_faded_to_resolving():
 def test_reminder_holds_active_without_boost():
     r = Consolidator.pattern_transition(_state("active", 0.5, since=0), "reminder", False)
     assert r["status"] == "active" and r["last_change"] == "reinforced"
-    assert r["strength"] == pytest.approx(0.5)          # held, not boosted
+    assert r["severity"] == pytest.approx(0.5)          # held, not boosted
     assert r["reinforced_count"] == 2                    # a reminder is a revisit
     assert r["runs_since_last_issue"] == 1
 
@@ -128,7 +128,7 @@ def test_reminder_holds_active_without_boost():
 def test_reminder_only_streak_starts_fading():
     r = Consolidator.pattern_transition(_state("active", 0.5, since=config.REMINDER_ONLY_DECAY_M), "reminder", False)
     assert r["last_change"] == "fading"
-    assert r["strength"] == pytest.approx(0.425)
+    assert r["severity"] == pytest.approx(0.425)
 
 
 def test_neutral_is_non_signal_decays_active():
@@ -136,7 +136,7 @@ def test_neutral_is_non_signal_decays_active():
     r = Consolidator.pattern_transition(_state("active", 0.5, since=0), "neutral", False)
     assert r["reinforced_count"] == 1
     assert r["last_change"] == "fading"
-    assert r["strength"] == pytest.approx(0.425)
+    assert r["severity"] == pytest.approx(0.425)
 
 
 def test_reminder_on_resolved_is_noop():
@@ -146,7 +146,7 @@ def test_reminder_on_resolved_is_noop():
 def test_reminder_reactivates_faded():
     r = Consolidator.pattern_transition(_state("faded", 0.2), "reminder", False)
     assert r["status"] == "active" and r["last_change"] == "reactivated"
-    assert r["strength"] >= config.FADE_FLOOR           # lifted so it doesn't instantly re-fade
+    assert r["severity"] >= config.FADE_FLOOR           # lifted so it doesn't instantly re-fade
 
 
 # ── no-signal column (neutral: a neutral-only mention or an unmentioned pattern) ─
@@ -158,7 +158,7 @@ def test_neutral_crosses_floor_to_faded():
 
 def test_neutral_on_resolved_is_noop():
     r = Consolidator.pattern_transition(_state("resolved", 0.4), "neutral", False)
-    assert r["last_change"] is None and r["strength"] == pytest.approx(0.4)
+    assert r["last_change"] is None and r["severity"] == pytest.approx(0.4)
 
 
 def test_neutral_resolving_confirms_resolved_after_silence():
@@ -169,7 +169,7 @@ def test_neutral_resolving_confirms_resolved_after_silence():
 
 def test_never_reinforced_fades_in_five_runs():
     # PLAN demo number preserved: 0.5 decays to <0.25 after 5 no-signal runs.
-    s = _state("active", config.NEW_PATTERN_STRENGTH)
+    s = _state("active", config.NEW_PATTERN_SEVERITY)
     for _ in range(4):
         s = Consolidator.pattern_transition(s, "neutral", False)
         assert s["status"] == "active"

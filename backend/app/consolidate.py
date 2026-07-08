@@ -101,7 +101,7 @@ class Consolidator:
         # resolved/faded pattern — that match is what the state machine turns into a relapse.
         placeholders = ",".join("?" for _ in LIFECYCLE_STATUSES)
         rows = self.conn.execute(
-            f"SELECT id, statement, dimension, strength, status FROM patterns "
+            f"SELECT id, statement, dimension, severity, status FROM patterns "
             f"WHERE status IN ({placeholders}) ORDER BY id",
             list(LIFECYCLE_STATUSES),
         ).fetchall()
@@ -125,17 +125,17 @@ class Consolidator:
         }
 
     def _insert_new(self, items, obs, session_ids) -> set[int]:
-        """Insert each new pattern (active, strength 0.5); evidence = its observations'
+        """Insert each new pattern (active, severity 0.5); evidence = its observations'
         sessions, or the run's sessions if the model gave no observation_ids."""
         created: set[int] = set()
         for item in items:
             sids = sorted({obs[o]["session_id"] for o in item["observation_ids"] if o in obs}) \
                 or sorted(set(session_ids))
             cur = self.conn.execute(
-                """INSERT INTO patterns (statement, dimension, strength, reinforced_count,
+                """INSERT INTO patterns (statement, dimension, severity, reinforced_count,
                    evidence_json, status, last_change)
                    VALUES (?, ?, ?, 1, ?, ?, ?)""",
-                (item["statement"], item["dimension"], config.NEW_PATTERN_STRENGTH,
+                (item["statement"], item["dimension"], config.NEW_PATTERN_SEVERITY,
                  json.dumps(sids), Status.ACTIVE, Change.NEW),
             )
             created.add(cur.lastrowid)
@@ -145,12 +145,12 @@ class Consolidator:
         """Write a transitioned pattern. evidence_json/last_reinforced_at update only
         when the pattern was actually mentioned this run (evidence_json is not None)."""
         self.conn.execute(
-            """UPDATE patterns SET status=?, strength=?, reinforced_count=?, improvement_count=?,
+            """UPDATE patterns SET status=?, severity=?, reinforced_count=?, improvement_count=?,
                relapse_count=?, runs_since_last_issue=?, last_change=?,
                evidence_json=COALESCE(?, evidence_json),
                last_reinforced_at=CASE WHEN ? IS NULL THEN last_reinforced_at ELSE datetime('now') END
                WHERE id=?""",
-            (s["status"], s["strength"], s["reinforced_count"], s["improvement_count"],
+            (s["status"], s["severity"], s["reinforced_count"], s["improvement_count"],
              s["relapse_count"], s["runs_since_last_issue"], s["last_change"],
              evidence_json, evidence_json, pid),
         )
@@ -308,7 +308,7 @@ class Consolidator:
     def pattern_transition(state: dict, evidence: str, recurrence: bool) -> dict:
         """Apply the §5.3 transition for one pattern given this run's reduced evidence.
 
-        Pure: takes/returns a state dict (status, strength, reinforced_count,
+        Pure: takes/returns a state dict (status, severity, reinforced_count,
         improvement_count, relapse_count, runs_since_last_issue, last_change). A
         last_change of None means "no lifecycle change this run" (the caller skips
         the DB write). Gating signal is `issue`; `reminder` sustains without boosting;
@@ -321,7 +321,7 @@ class Consolidator:
         boost, decay, floor = config.STRENGTHEN_BOOST, config.DECAY_FACTOR, config.FADE_FLOOR
 
         if evidence == Evidence.ISSUE:
-            s["strength"] += boost * (1 - s["strength"])
+            s["severity"] += boost * (1 - s["severity"])
             s["reinforced_count"] += 1
             s["runs_since_last_issue"] = 0
             s["status"] = Status.ACTIVE
@@ -359,17 +359,17 @@ class Consolidator:
                 return s
             if status == Status.FADED:  # a reminder revives a dormant concern
                 s["status"] = Status.ACTIVE
-                s["strength"] = max(s["strength"], config.NEW_PATTERN_STRENGTH)
+                s["severity"] = max(s["severity"], config.NEW_PATTERN_SEVERITY)
                 s["last_change"] = Change.REACTIVATED
                 return s
             # active or resolving
             if since >= config.REMINDER_ONLY_DECAY_M:  # only reminders for a while → automatic
-                s["strength"] *= decay
+                s["severity"] *= decay
                 s["status"], s["last_change"] = (
-                    (Status.FADED, Change.FADED) if s["strength"] < floor else (status, Change.FADING)
+                    (Status.FADED, Change.FADED) if s["severity"] < floor else (status, Change.FADING)
                 )
             elif status == Status.ACTIVE:
-                s["reinforced_count"] += 1  # a reminder is a revisit, not a strength boost
+                s["reinforced_count"] += 1  # a reminder is a revisit, not a severity boost
                 s["last_change"] = Change.REINFORCED
             else:  # resolving held
                 s["last_change"] = None
@@ -381,9 +381,9 @@ class Consolidator:
             s["status"], s["last_change"] = Status.RESOLVED, Change.RESOLVED
             return s
         if status in (Status.ACTIVE, Status.RESOLVING):
-            s["strength"] *= decay
+            s["severity"] *= decay
             s["status"], s["last_change"] = (
-                (Status.FADED, Change.FADED) if s["strength"] < floor else (status, Change.FADING)
+                (Status.FADED, Change.FADED) if s["severity"] < floor else (status, Change.FADING)
             )
             return s
         s["last_change"] = None  # resolved / faded untouched → no decay, no change
@@ -426,7 +426,7 @@ class Consolidator:
 
         placeholders = ",".join("?" for _ in LIFECYCLE_STATUSES)
         for row in self.conn.execute(
-            f"SELECT id, status, strength, reinforced_count, improvement_count, relapse_count, "
+            f"SELECT id, status, severity, reinforced_count, improvement_count, relapse_count, "
             f"runs_since_last_issue, evidence_json FROM patterns WHERE status IN ({placeholders})",
             list(LIFECYCLE_STATUSES),
         ).fetchall():
@@ -434,7 +434,7 @@ class Consolidator:
                 continue
             obs_for = matched.get(row["id"], [])
             evidence, recurrence = self.reduce_evidence(obs_for)
-            state = {k: row[k] for k in ("status", "strength", "reinforced_count",
+            state = {k: row[k] for k in ("status", "severity", "reinforced_count",
                                          "improvement_count", "relapse_count", "runs_since_last_issue")}
             state["last_change"] = None
             new = self.pattern_transition(state, evidence, recurrence)
@@ -495,24 +495,25 @@ class Consolidator:
 
     def _recompute_concept(self, concept_id: int) -> None:
         members = self.conn.execute(
-            "SELECT strength, status, last_change FROM patterns WHERE concept_id=?", (concept_id,)
+            "SELECT severity, status, last_change FROM patterns WHERE concept_id=?", (concept_id,)
         ).fetchall()
         if not members:
             return
-        strength = self.noisy_or([m["strength"] for m in members])
-        valence = self.concept_valence([dict(m) for m in members])
+        members = [dict(m) for m in members]
+        severity = self.concept_severity(members)
+        valence = self.concept_valence(members)
         status = Status.ACTIVE if any(
             m["status"] in (Status.ACTIVE, Status.RESOLVING) for m in members
         ) else Status.FADED
         self.conn.execute(
-            "UPDATE concepts SET strength=?, valence_state=?, status=?, last_change='assigned' WHERE id=?",
-            (strength, valence, status, concept_id),
+            "UPDATE concepts SET severity=?, valence_state=?, status=?, last_change='assigned' WHERE id=?",
+            (severity, valence, status, concept_id),
         )
 
     def _load_unclustered_patterns(self) -> list[dict]:
         placeholders = ",".join("?" for _ in LIFECYCLE_STATUSES)
         rows = self.conn.execute(
-            f"SELECT id, statement, dimension, strength, status FROM patterns "
+            f"SELECT id, statement, dimension, severity, status FROM patterns "
             f"WHERE concept_id IS NULL AND status IN ({placeholders}) ORDER BY id",
             list(LIFECYCLE_STATUSES),
         ).fetchall()
@@ -593,17 +594,19 @@ class Consolidator:
         return out
 
     @staticmethod
-    def noisy_or(strengths: list[float]) -> float:
-        """Probabilistic union of member strengths: 1 - Π(1 - s). Empty → 0.0 (§6.3).
+    def concept_severity(members: list[dict]) -> float:
+        """Concept severity = mean of member pattern severities (§6.3). Empty → 0.0.
 
-        Many cross-stroke instances of one mechanism combine into a strong concept — a
-        limiter mentioned across forehand, backhand and serve reads as real even when each
-        single pattern is mild.
+        A `resolved` member is counted as ~0 — a fixed weakness is no longer loud, so
+        resolving a sub-mechanism should drag the concept (and thus its framework health)
+        DOWN, not keep it elevated at its frozen severity. `faded` members keep their (low)
+        severity so a dormant history reads low but non-zero. This is a concept-local
+        read-time projection; it never mutates a pattern's own severity.
         """
-        product = 1.0
-        for s in strengths:
-            product *= (1.0 - s)
-        return round(1.0 - product, 6)
+        if not members:
+            return 0.0
+        vals = [0.0 if m["status"] == Status.RESOLVED else m["severity"] for m in members]
+        return round(sum(vals) / len(vals), 6)
 
     @staticmethod
     def concept_valence(members: list[dict]) -> str:
@@ -623,7 +626,7 @@ class Consolidator:
         """Apply concept ops mechanically (§6.2). new_concept creates + assigns members;
         assign links a still-unclustered pattern to an existing concept (assignment is
         sticky — a pattern already clustered is never moved). Touched concepts have their
-        noisy-OR strength + valence_state recomputed from members."""
+        noisy-OR severity + valence_state recomputed from members."""
         touched: set[int] = set()
         created = 0
         for nc in ops["new_concept"]:

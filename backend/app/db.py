@@ -82,6 +82,15 @@ def _migrate_data(conn: sqlite3.Connection) -> None:
     ):
         updated = ops.replace(f'"{_RETIRED_CHANGE_LABEL}"', f'"{Change.FADING}"')
         conn.execute("UPDATE consolidation_runs SET ops_json=? WHERE id=?", (updated, run_id))
+    # 2026-07-08: 'strength' renamed to 'severity'. Backfill the new column from the old
+    # one ONCE on a pre-rename DB (guarded by a meta flag so later app-written severities
+    # are never re-clobbered by the now-stale 'strength' column, which is left in place).
+    if not conn.execute("SELECT 1 FROM meta WHERE key='severity_migrated'").fetchone():
+        for table in ("patterns", "concepts"):
+            cols = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+            if "strength" in cols and "severity" in cols:
+                conn.execute(f"UPDATE {table} SET severity = strength")
+        conn.execute("INSERT OR IGNORE INTO meta (key, value) VALUES ('severity_migrated', '1')")
 
 
 def get_db():

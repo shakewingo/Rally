@@ -49,7 +49,7 @@ def _run_match(conn, pid, evidence_type, recurrence=0):
 
 def _pattern(conn, pid):
     return conn.execute(
-        "SELECT status, last_change, strength, relapse_count FROM patterns WHERE id=?", (pid,)
+        "SELECT status, last_change, severity, relapse_count FROM patterns WHERE id=?", (pid,)
     ).fetchone()
 
 
@@ -72,11 +72,11 @@ def test_core_engagement_arc_becomes_maintenance_fade(conn):
     pid = _run_new(conn, "issue")                 # "核心是散的" → active, 0.5
     for _ in range(2):                             # held (runs_since_last_issue < M)
         _run_match(conn, pid, "reminder")
-    assert _pattern(conn, pid)["strength"] == pytest.approx(0.5)
+    assert _pattern(conn, pid)["severity"] == pytest.approx(0.5)
     for _ in range(3):                             # reminder-only streak ≥ M → gentle decay
         _run_match(conn, pid, "reminder")
     r = _pattern(conn, pid)
     assert r["status"] == "active"                 # still on the report, not gone
     assert r["last_change"] == "fading"            # becoming automatic
-    assert r["strength"] < 0.5
+    assert r["severity"] < 0.5
     assert r["relapse_count"] == 0
