@@ -1,18 +1,18 @@
 """Consolidation: the memory core's reflection step (PLAN.md §4.1).
 
-`Consolidator` wraps a request-scoped connection and owns the write flow, read
-top-down in execution order:
+`Consolidator` wraps a request-scoped connection and owns BOTH reflection jobs end to
+end — nothing floats at module scope. Read the class top-down:
 
-    Consolidator.run  → propose_ops → (state machine) → Consolidator.apply_ops
+    run_pattern  → propose_ops → (reduce_evidence / pattern_transition) → apply_ops   (fast, §5)
+    run_concepts → propose_concept_ops → apply_concept_ops                            (slow, §6)
 
-One Qwen call PROPOSES ops (which observations connect to which patterns) via
-`propose_ops`; code derives each pattern's evidence and APPLIES the strength math
-mechanically in `apply_ops`. The state machine (`reduce_evidence`,
-`pattern_transition`) and ops parsing (`parse_ops`) are pure module-level functions —
-deterministic, unit-tested with zero mocks. Cursor-based (nanobot .dream_cursor):
-each run consumes only sessions past meta['consolidation_cursor']. Failure never
-corrupts state — the run is logged 'failed', the cursor stays put, patterns/scores
-are untouched. (Reads of the resulting patterns/scores live in memory.py.)
+Instance methods touch the DB (cursor, load, apply, log). Pure logic — the LLM-output
+parsers, the state machine, and the small math — are `@staticmethod`s grouped in the class
+so they're deterministic and unit-testable (`Consolidator.parse_ops(...)`, no instance
+needed) yet clearly OWNED by the consolidator. Both loops share one propose→apply→log spine
+(`_reflect`) and one parameterized cursor/run-log pair. Failure never corrupts state — the
+run is logged 'failed', the cursor stays put, patterns/scores are untouched. (Reads of the
+resulting patterns/scores/concepts live in memory.py.)
 """
 
 import json
@@ -33,14 +33,16 @@ _CONCEPT_CURSOR = "concept_cursor"      # meta key: last session id the slow loo
 
 class Consolidator:
     """Both reflection jobs over one request-scoped connection: the fast per-session loop
-    (`run`) and the slow concept loop (`run_concepts`). They share one propose→apply→log
-    spine (`_reflect`) and one parameterized cursor/run-log pair — a loop supplies only its
-    own gather + apply + which meta cursor / *_runs table to use."""
+    (`run_pattern`) and the slow concept loop (`run_concepts`). They share one
+    propose→apply→log spine (`_reflect`) and one parameterized cursor/run-log pair — a loop
+    supplies only its own gather + apply + which meta cursor / *_runs table to use."""
+
+    _DIFF_KEYS = tuple(Change)  # every last_change event doubles as a diff-count key
 
     def __init__(self, conn: sqlite3.Connection):
         self.conn = conn
 
-    # ── Shared reflection infrastructure (used by both loops) ─────────────────────
+    ### ── Shared reflection infrastructure ── ###
     def _reflect(self, propose_fn, apply_fn, log_fn) -> tuple[str, dict | None, int]:
         """Propose→apply→log spine with the §4.1 fail-safe discipline centralized here.
 
@@ -83,8 +85,8 @@ class Consolidator:
     def _max_session_id(self) -> int:
         return self.conn.execute("SELECT MAX(id) AS m FROM sessions").fetchone()["m"] or 0
 
-    # ── Fast loop (§5): match new observations to patterns, transition each per session ──
-    def run(self) -> dict:
+    ### ── Fast loop (§5): match new observations to patterns, transition each per session ── ###
+    def run_pattern(self) -> dict:
         """Consolidate all sessions past the cursor into patterns + scores.
 
         Returns {run_id, cursor_start, cursor_end, status, diff}. No new sessions →
@@ -97,7 +99,7 @@ class Consolidator:
         ).fetchall()
         if not new_sessions:
             return {"run_id": None, "cursor_start": cursor_start, "cursor_end": cursor_start,
-                    "status": "ok", "diff": _zero()}
+                    "status": "ok", "diff": self._zero()}
 
         cursor_end = new_sessions[-1]["id"]
         session_ids = [r["id"] for r in new_sessions if r["status"] == "ingested"]
@@ -105,12 +107,12 @@ class Consolidator:
             # New sessions exist but all failed ingestion (no observations). Skip past them.
             self._set_cursor(_FAST_CURSOR, cursor_end)
             return {"run_id": None, "cursor_start": cursor_start, "cursor_end": cursor_end,
-                    "status": "ok", "diff": _zero()}
+                    "status": "ok", "diff": self._zero()}
 
         observations = self._load_observations(session_ids)
         patterns = self._load_patterns()
         status, diff, run_id = self._reflect(
-            lambda: propose_ops(observations, patterns),
+            lambda: self.propose_ops(observations, patterns),
             lambda ops: self.apply_ops(ops, session_ids),
             lambda d, st, err: self._log_run("consolidation_runs", d, st, err,
                                              cursor_start=cursor_start, cursor_end=cursor_end),
@@ -118,7 +120,7 @@ class Consolidator:
         if status == "ok":
             self._set_cursor(_FAST_CURSOR, cursor_end)
         return {"run_id": run_id, "cursor_start": cursor_start, "cursor_end": cursor_end,
-                "status": status, "diff": diff if status == "ok" else _zero()}
+                "status": status, "diff": diff if status == "ok" else self._zero()}
 
     def _load_observations(self, session_ids) -> list[dict]:
         placeholders = ",".join("?" for _ in session_ids)
@@ -141,7 +143,6 @@ class Consolidator:
         ).fetchall()
         return [dict(r) for r in rows]
 
-    # ── Apply pattern transition and status updates ─────────────────────────
     def apply_ops(self, ops: dict, session_ids: list[int]) -> dict:
         """Apply consolidation ops mechanically and return the diff counts (§5).
 
@@ -150,14 +151,6 @@ class Consolidator:
         matched this run reduce to NEUTRAL (no signal → decay/hold). new_patterns are
         created and excluded from the transition pass so a pattern never fades the run
         it's born.
-
-        Args:
-            ops: validated ops dict (matches, new_patterns, session_ratings).
-            session_ids: sessions consumed this run; the max is the score_history id,
-                and a new pattern with no observation_ids falls back to them as evidence.
-
-        Returns:
-            dict of counts keyed by the `Change` events.
         """
         obs = self._load_obs_by_id(
             [m["observation_id"] for m in ops["matches"]]
@@ -169,7 +162,7 @@ class Consolidator:
             if o is not None:
                 matched.setdefault(m["pattern_id"], []).append(o)
 
-        diff = _zero()
+        diff = self._zero()
         created = self._insert_new(ops["new_patterns"], obs, session_ids)
         diff[Change.NEW] = len(created)
 
@@ -182,16 +175,16 @@ class Consolidator:
             if row["id"] in created:
                 continue
             obs_for = matched.get(row["id"], [])
-            evidence, recurrence = reduce_evidence(obs_for)
+            evidence, recurrence = self.reduce_evidence(obs_for)
             state = {k: row[k] for k in ("status", "strength", "reinforced_count",
                                          "improvement_count", "relapse_count", "runs_since_last_issue")}
             state["last_change"] = None
-            new = pattern_transition(state, evidence, recurrence)
+            new = self.pattern_transition(state, evidence, recurrence)
             if new["last_change"] is None:
                 continue  # no lifecycle change → no write, not counted
             sids = [o["session_id"] for o in obs_for]
             self._update_pattern(row["id"], new,
-                                 json.dumps(_merge_evidence(row["evidence_json"], sids)) if sids else None)
+                                 json.dumps(self._merge_evidence(row["evidence_json"], sids)) if sids else None)
             diff[new["last_change"]] += 1
 
         self._score(ops["session_ratings"], max(session_ids))
@@ -261,7 +254,237 @@ class Consolidator:
                 (score_session_id, dimension, score),
             )
 
-    # ── Slow loop (§6): cluster ungrouped patterns into framework concepts ──────
+    ### ── Fast-loop proposal + parsing (pure; §5 contract) ── ###
+    @staticmethod
+    def propose_ops(observations: list[dict], patterns: list[dict]) -> dict:
+        """Ask Qwen to connect observations to patterns; returns a validated ops dict."""
+        reply = qwen.chat(
+            qwen.render_prompt("consolidation_user.jinja", observations=observations, patterns=patterns),
+            system=qwen.render_prompt("consolidation_system.jinja"),
+            model=config.QWEN_CHAT_MODEL,
+        )
+        return Consolidator.parse_ops(reply, {p["id"] for p in patterns}, {o["id"] for o in observations})
+
+    @staticmethod
+    def parse_ops(raw: str, known_pattern_ids: set[int], known_obs_ids: set[int]) -> dict:
+        """Parse model output into a validated ops dict (§5 contract).
+
+        The model only CONNECTS observations to patterns: `matches` links an observation
+        to an existing pattern, `new_patterns` groups still-untracked observations.
+        strengthen/resolve/relapse are NOT proposed here — code derives them from each
+        observation's evidence_type. Ids outside the shown sets are dropped.
+
+        Raises:
+            ConsolidationError: if `raw` is not a JSON object.
+        """
+        text = Consolidator._strip_fences(raw)
+        try:
+            data = json.loads(text)
+        except (json.JSONDecodeError, TypeError) as e:
+            raise ConsolidationError(f"not JSON: {e}") from e
+        if not isinstance(data, dict):
+            raise ConsolidationError("expected a JSON object")
+        return {
+            "matches": Consolidator._clean_matches(data.get("matches"), known_pattern_ids, known_obs_ids),
+            "new_patterns": Consolidator._clean_new_patterns(data.get("new_patterns"), known_obs_ids),
+            "session_ratings": Consolidator._clean_ratings(data.get("session_ratings")),
+        }
+
+    @staticmethod
+    def _strip_fences(text: str) -> str:
+        text = text.strip()
+        if text.startswith("```"):
+            text = re.sub(r"^```[a-zA-Z]*\n?", "", text)
+            text = re.sub(r"\n?```$", "", text)
+        return text.strip()
+
+    @staticmethod
+    def _coerce_dimension(value: object) -> str:
+        s = str(value).strip().lower() if value is not None else "general"
+        return s if s in STROKES else "general"
+
+    @staticmethod
+    def _clean_int_ids(value: object, known: set[int]) -> list[int]:
+        """Ints from `value` that are in `known`, de-duplicated, order-preserving."""
+        out: list[int] = []
+        for v in value if isinstance(value, list) else []:
+            try:
+                i = int(v)
+            except (TypeError, ValueError):
+                continue
+            if i in known and i not in out:
+                out.append(i)
+        return out
+
+    @staticmethod
+    def _clean_matches(value: object, known_pattern_ids: set[int], known_obs_ids: set[int]) -> list[dict]:
+        """observation→pattern links; both ids must be known, one match per observation."""
+        if not isinstance(value, list):
+            return []
+        out, seen_obs = [], set()
+        for item in value:
+            if not isinstance(item, dict):
+                continue
+            try:
+                oid, pid = int(item.get("observation_id")), int(item.get("pattern_id"))
+            except (TypeError, ValueError):
+                continue
+            if oid in known_obs_ids and pid in known_pattern_ids and oid not in seen_obs:
+                seen_obs.add(oid)
+                out.append({"observation_id": oid, "pattern_id": pid})
+        return out
+
+    @staticmethod
+    def _clean_new_patterns(value: object, known_obs_ids: set[int]) -> list[dict]:
+        if not isinstance(value, list):
+            return []
+        out = []
+        for item in value:
+            if not isinstance(item, dict):
+                continue
+            statement = str(item.get("statement", "")).strip()
+            if not statement:
+                continue
+            out.append({
+                "statement": statement,
+                "dimension": Consolidator._coerce_dimension(item.get("dimension")),
+                "observation_ids": Consolidator._clean_int_ids(item.get("observation_ids"), known_obs_ids),
+            })
+        return out
+
+    @staticmethod
+    def _clean_ratings(value: object) -> dict:
+        if not isinstance(value, dict):
+            return {}
+        out = {}
+        for dim, rating in value.items():
+            d = str(dim).strip().lower()
+            if d not in DIMENSIONS:
+                continue
+            try:
+                r = float(rating)
+            except (TypeError, ValueError):
+                continue
+            out[d] = min(100.0, max(0.0, r))
+        return out
+
+    ### ── State machine (§5): pure, unit-tested per transition-table cell ── ###
+    @staticmethod
+    def reduce_evidence(observations: list[dict]) -> tuple[str, bool]:
+        """Reduce a pattern's matched observations to (dominant_evidence, recurrence).
+
+        Only VALENCED evidence moves a pattern's status — priority issue > improvement
+        > reminder (§5.2), a real fault this run dominates. `Evidence.NEUTRAL` is the
+        no-signal outcome: it says nothing about a weakness, so a pattern whose only
+        mentions this run are neutral — like one not mentioned at all — reduces to
+        NEUTRAL and decays as untouched. This keeps neutral noise from pinning a
+        weakness alive. Empty → (Evidence.NEUTRAL, False).
+        """
+        types = {o["evidence_type"] for o in observations}
+        recurrence = any(o.get("recurrence_marker") for o in observations)
+        for t in (Evidence.ISSUE, Evidence.IMPROVEMENT, Evidence.REMINDER):
+            if t in types:
+                return (t, recurrence)
+        return (Evidence.NEUTRAL, False)
+
+    @staticmethod
+    def pattern_transition(state: dict, evidence: str, recurrence: bool) -> dict:
+        """Apply the §5.3 transition for one pattern given this run's reduced evidence.
+
+        Pure: takes/returns a state dict (status, strength, reinforced_count,
+        improvement_count, relapse_count, runs_since_last_issue, last_change). A
+        last_change of None means "no lifecycle change this run" (the caller skips
+        the DB write). Gating signal is `issue`; `reminder` sustains without boosting;
+        `neutral` (no signal — a neutral mention or an unmentioned pattern) lets an
+        active pattern decay, and a long reminder/neutral streak (>= M) starts a
+        gentle decay.
+        """
+        s = dict(state)
+        status = s["status"]
+        boost, decay, floor = config.STRENGTHEN_BOOST, config.DECAY_FACTOR, config.FADE_FLOOR
+
+        if evidence == Evidence.ISSUE:
+            s["strength"] += boost * (1 - s["strength"])
+            s["reinforced_count"] += 1
+            s["runs_since_last_issue"] = 0
+            if status == Status.RESOLVED:
+                s["status"], s["last_change"] = Status.ACTIVE, Change.RELAPSED
+                s["relapse_count"] += 1
+            elif status == Status.FADED:
+                s["status"] = Status.ACTIVE
+                if recurrence:
+                    s["last_change"] = Change.RELAPSED
+                    s["relapse_count"] += 1
+                else:
+                    s["last_change"] = Change.REACTIVATED
+            else:  # active or resolving → active (a resolving stumble is a reinforce, not a relapse)
+                s["status"], s["last_change"] = Status.ACTIVE, Change.REINFORCED
+            return s
+
+        # Every non-issue run is another run without a fresh fault.
+        s["runs_since_last_issue"] += 1
+        since = s["runs_since_last_issue"]
+
+        if evidence == Evidence.IMPROVEMENT:
+            if status == Status.RESOLVED:
+                s["last_change"] = None  # already fixed; extra confirmation, no change
+                return s
+            s["improvement_count"] += 1
+            if s["improvement_count"] >= config.RESOLVE_IMPROVEMENTS_K and since >= config.RESOLVE_SILENT_RUNS_S:
+                s["status"], s["last_change"] = Status.RESOLVED, Change.RESOLVED
+            else:
+                s["status"], s["last_change"] = Status.RESOLVING, Change.IMPROVING
+            return s
+
+        if evidence == Evidence.REMINDER:
+            if status == Status.RESOLVED:
+                s["last_change"] = None  # maintenance mention on a fixed thing
+                return s
+            if status == Status.FADED:  # a reminder revives a dormant concern
+                s["status"] = Status.ACTIVE
+                s["strength"] = max(s["strength"], config.NEW_PATTERN_STRENGTH)
+                s["last_change"] = Change.REACTIVATED
+                return s
+            # active or resolving
+            if since >= config.REMINDER_ONLY_DECAY_M:  # only reminders for a while → automatic
+                s["strength"] *= decay
+                s["status"], s["last_change"] = (
+                    (Status.FADED, Change.FADED) if s["strength"] < floor else (status, Change.FADING)
+                )
+            elif status == Status.ACTIVE:
+                s["reinforced_count"] += 1  # a reminder is a revisit, not a strength boost
+                s["last_change"] = Change.REINFORCED
+            else:  # resolving held
+                s["last_change"] = None
+            return s
+
+        # evidence == Evidence.NEUTRAL: no signal (a neutral mention, or not mentioned)
+        if status == Status.RESOLVING and s["improvement_count"] >= config.RESOLVE_IMPROVEMENTS_K \
+                and since >= config.RESOLVE_SILENT_RUNS_S:
+            s["status"], s["last_change"] = Status.RESOLVED, Change.RESOLVED
+            return s
+        if status in (Status.ACTIVE, Status.RESOLVING):
+            s["strength"] *= decay
+            s["status"], s["last_change"] = (
+                (Status.FADED, Change.FADED) if s["strength"] < floor else (status, Change.FADING)
+            )
+            return s
+        s["last_change"] = None  # resolved / faded untouched → no decay, no change
+        return s
+
+    @staticmethod
+    def _merge_evidence(evidence_json, session_ids) -> list[int]:
+        try:
+            existing = json.loads(evidence_json) if evidence_json else []
+        except (json.JSONDecodeError, TypeError):
+            existing = []
+        return sorted(set(existing) | set(session_ids))
+
+    @staticmethod
+    def _zero() -> dict:
+        return {k: 0 for k in Consolidator._DIFF_KEYS}
+
+    ### ── Slow loop (§6): cluster ungrouped patterns into framework concepts ── ###
     def should_run_concepts(self) -> bool:
         """Trigger = OR(sessions since last concept run >= N, unclustered active >= MIN)."""
         since = self._max_session_id() - self._get_cursor(_CONCEPT_CURSOR)
@@ -283,7 +506,7 @@ class Consolidator:
             return {"run_id": None, "status": "ok", "diff": {"assigned": 0, "created": 0}}
         concepts = self._load_concepts()
         status, diff, run_id = self._reflect(
-            lambda: propose_concept_ops(unclustered, concepts),
+            lambda: self.propose_concept_ops(unclustered, concepts),
             lambda ops: self.apply_concept_ops(ops),
             lambda d, st, err: self._log_run("concept_runs", d, st, err,
                                              patterns_scanned=len(unclustered)),
@@ -332,8 +555,8 @@ class Consolidator:
         ).fetchall()
         if not members:
             return
-        strength = noisy_or([m["strength"] for m in members])
-        valence = concept_valence([dict(m) for m in members])
+        strength = self.noisy_or([m["strength"] for m in members])
+        valence = self.concept_valence([dict(m) for m in members])
         status = Status.ACTIVE if any(
             m["status"] in (Status.ACTIVE, Status.RESOLVING) for m in members
         ) else Status.FADED
@@ -355,343 +578,100 @@ class Consolidator:
         rows = self.conn.execute("SELECT id, label, framework FROM concepts ORDER BY id").fetchall()
         return [dict(r) for r in rows]
 
-
-# ── Propose — one Qwen call links observations to patterns (§5 contract) ──────
-
-def propose_ops(observations: list[dict], patterns: list[dict]) -> dict:
-    """Ask Qwen to connect observations to patterns; returns a validated ops dict."""
-    reply = qwen.chat(
-        qwen.render_prompt("consolidation_user.jinja", observations=observations, patterns=patterns),
-        system=qwen.render_prompt("consolidation_system.jinja"),
-        model=config.QWEN_CHAT_MODEL,
-    )
-    return parse_ops(reply, {p["id"] for p in patterns}, {o["id"] for o in observations})
-
-
-def parse_ops(raw: str, known_pattern_ids: set[int], known_obs_ids: set[int]) -> dict:
-    """Parse model output into a validated ops dict (§5 contract).
-
-    The model only CONNECTS observations to patterns: `matches` links an observation
-    to an existing pattern, `new_patterns` groups still-untracked observations.
-    strengthen/resolve/relapse are NOT proposed here — code derives them from each
-    observation's evidence_type. Ids outside the shown sets are dropped.
-
-    Args:
-        raw: the model's reply (may be fenced or wrapped in prose).
-        known_pattern_ids: pattern ids shown to the model.
-        known_obs_ids: observation ids shown to the model.
-
-    Returns:
-        dict with keys matches, new_patterns, session_ratings.
-
-    Raises:
-        ConsolidationError: if `raw` is not a JSON object.
-    """
-    text = _strip_fences(raw)
-    try:
-        data = json.loads(text)
-    except (json.JSONDecodeError, TypeError) as e:
-        raise ConsolidationError(f"not JSON: {e}") from e
-    if not isinstance(data, dict):
-        raise ConsolidationError("expected a JSON object")
-    return {
-        "matches": _clean_matches(data.get("matches"), known_pattern_ids, known_obs_ids),
-        "new_patterns": _clean_new_patterns(data.get("new_patterns"), known_obs_ids),
-        "session_ratings": _clean_ratings(data.get("session_ratings")),
-    }
-
-
-def _strip_fences(text: str) -> str:
-    text = text.strip()
-    if text.startswith("```"):
-        text = re.sub(r"^```[a-zA-Z]*\n?", "", text)
-        text = re.sub(r"\n?```$", "", text)
-    return text.strip()
-
-
-def _coerce_dimension(value: object) -> str:
-    s = str(value).strip().lower() if value is not None else "general"
-    return s if s in STROKES else "general"
-
-
-def _clean_int_ids(value: object, known: set[int]) -> list[int]:
-    """Ints from `value` that are in `known`, de-duplicated, order-preserving."""
-    out: list[int] = []
-    for v in value if isinstance(value, list) else []:
-        try:
-            i = int(v)
-        except (TypeError, ValueError):
-            continue
-        if i in known and i not in out:
-            out.append(i)
-    return out
-
-
-def _clean_matches(value: object, known_pattern_ids: set[int], known_obs_ids: set[int]) -> list[dict]:
-    """observation→pattern links; both ids must be known, one match per observation."""
-    if not isinstance(value, list):
-        return []
-    out, seen_obs = [], set()
-    for item in value:
-        if not isinstance(item, dict):
-            continue
-        try:
-            oid, pid = int(item.get("observation_id")), int(item.get("pattern_id"))
-        except (TypeError, ValueError):
-            continue
-        if oid in known_obs_ids and pid in known_pattern_ids and oid not in seen_obs:
-            seen_obs.add(oid)
-            out.append({"observation_id": oid, "pattern_id": pid})
-    return out
-
-
-def _clean_new_patterns(value: object, known_obs_ids: set[int]) -> list[dict]:
-    if not isinstance(value, list):
-        return []
-    out = []
-    for item in value:
-        if not isinstance(item, dict):
-            continue
-        statement = str(item.get("statement", "")).strip()
-        if not statement:
-            continue
-        out.append({
-            "statement": statement,
-            "dimension": _coerce_dimension(item.get("dimension")),
-            "observation_ids": _clean_int_ids(item.get("observation_ids"), known_obs_ids),
-        })
-    return out
-
-
-def _clean_ratings(value: object) -> dict:
-    if not isinstance(value, dict):
-        return {}
-    out = {}
-    for dim, rating in value.items():
-        d = str(dim).strip().lower()
-        if d not in DIMENSIONS:
-            continue
-        try:
-            r = float(rating)
-        except (TypeError, ValueError):
-            continue
-        out[d] = min(100.0, max(0.0, r))
-    return out
-
-
-# ── State machine (§5) based on per transition-table cell ──────────
-
-def reduce_evidence(observations: list[dict]) -> tuple[str, bool]:
-    """Reduce a pattern's matched observations to (dominant_evidence, recurrence).
-
-    Only VALENCED evidence moves a pattern's status — priority issue > improvement
-    > reminder (§5.2), a real fault this run dominates. `Evidence.NEUTRAL` is the
-    no-signal outcome: it says nothing about a weakness, so a pattern whose only
-    mentions this run are neutral — like one not mentioned at all — reduces to
-    NEUTRAL and decays as untouched. This keeps neutral noise from pinning a
-    weakness alive. Empty → (Evidence.NEUTRAL, False).
-    """
-    types = {o["evidence_type"] for o in observations}
-    recurrence = any(o.get("recurrence_marker") for o in observations)
-    for t in (Evidence.ISSUE, Evidence.IMPROVEMENT, Evidence.REMINDER):
-        if t in types:
-            return (t, recurrence)
-    return (Evidence.NEUTRAL, False)
-
-
-def pattern_transition(state: dict, evidence: str, recurrence: bool) -> dict:
-    """Apply the §5.3 transition for one pattern given this run's reduced evidence.
-
-    Pure: takes/returns a state dict (status, strength, reinforced_count,
-    improvement_count, relapse_count, runs_since_last_issue, last_change). A
-    last_change of None means "no lifecycle change this run" (the caller skips
-    the DB write). Gating signal is `issue`; `reminder` sustains without boosting;
-    `neutral` (no signal — a neutral mention or an unmentioned pattern) lets an
-    active pattern decay, and a long reminder/neutral streak (>= M) starts a
-    gentle decay.
-    """
-    s = dict(state)
-    status = s["status"]
-    boost, decay, floor = config.STRENGTHEN_BOOST, config.DECAY_FACTOR, config.FADE_FLOOR
-
-    if evidence == Evidence.ISSUE:
-        s["strength"] += boost * (1 - s["strength"])
-        s["reinforced_count"] += 1
-        s["runs_since_last_issue"] = 0
-        if status == Status.RESOLVED:
-            s["status"], s["last_change"] = Status.ACTIVE, Change.RELAPSED
-            s["relapse_count"] += 1
-        elif status == Status.FADED:
-            s["status"] = Status.ACTIVE
-            if recurrence:
-                s["last_change"] = Change.RELAPSED
-                s["relapse_count"] += 1
-            else:
-                s["last_change"] = Change.REACTIVATED
-        else:  # active or resolving → active (a resolving stumble is a reinforce, not a relapse)
-            s["status"], s["last_change"] = Status.ACTIVE, Change.REINFORCED
-        return s
-
-    # Every non-issue run is another run without a fresh fault.
-    s["runs_since_last_issue"] += 1
-    since = s["runs_since_last_issue"]
-
-    if evidence == Evidence.IMPROVEMENT:
-        if status == Status.RESOLVED:
-            s["last_change"] = None  # already fixed; extra confirmation, no change
-            return s
-        s["improvement_count"] += 1
-        if s["improvement_count"] >= config.RESOLVE_IMPROVEMENTS_K and since >= config.RESOLVE_SILENT_RUNS_S:
-            s["status"], s["last_change"] = Status.RESOLVED, Change.RESOLVED
-        else:
-            s["status"], s["last_change"] = Status.RESOLVING, Change.IMPROVING
-        return s
-
-    if evidence == Evidence.REMINDER:
-        if status == Status.RESOLVED:
-            s["last_change"] = None  # maintenance mention on a fixed thing
-            return s
-        if status == Status.FADED:  # a reminder revives a dormant concern
-            s["status"] = Status.ACTIVE
-            s["strength"] = max(s["strength"], config.NEW_PATTERN_STRENGTH)
-            s["last_change"] = Change.REACTIVATED
-            return s
-        # active or resolving
-        if since >= config.REMINDER_ONLY_DECAY_M:  # only reminders for a while → automatic
-            s["strength"] *= decay
-            s["status"], s["last_change"] = (
-                (Status.FADED, Change.FADED) if s["strength"] < floor else (status, Change.FADING)
-            )
-        elif status == Status.ACTIVE:
-            s["reinforced_count"] += 1  # a reminder is a revisit, not a strength boost
-            s["last_change"] = Change.REINFORCED
-        else:  # resolving held
-            s["last_change"] = None
-        return s
-
-    # evidence == Evidence.NEUTRAL: no signal (a neutral mention, or not mentioned)
-    if status == Status.RESOLVING and s["improvement_count"] >= config.RESOLVE_IMPROVEMENTS_K \
-            and since >= config.RESOLVE_SILENT_RUNS_S:
-        s["status"], s["last_change"] = Status.RESOLVED, Change.RESOLVED
-        return s
-    if status in (Status.ACTIVE, Status.RESOLVING):
-        s["strength"] *= decay
-        s["status"], s["last_change"] = (
-            (Status.FADED, Change.FADED) if s["strength"] < floor else (status, Change.FADING)
+    ### ── Slow-loop proposal + parsing (pure; §6.2 contract) ── ###
+    @staticmethod
+    def propose_concept_ops(patterns: list[dict], concepts: list[dict]) -> dict:
+        """Ask Qwen to cluster unclustered patterns into framework concepts; validated ops."""
+        reply = qwen.chat(
+            qwen.render_prompt("concept_user.jinja", patterns=patterns, concepts=concepts),
+            system=qwen.render_prompt("concept_system.jinja", frameworks=list(FRAMEWORKS)),
+            model=config.QWEN_CHAT_MODEL,
         )
-        return s
-    s["last_change"] = None  # resolved / faded untouched → no decay, no change
-    return s
+        return Consolidator.parse_concept_ops(reply, {p["id"] for p in patterns}, {c["id"] for c in concepts})
 
+    @staticmethod
+    def parse_concept_ops(raw: str, known_pattern_ids: set[int], known_concept_ids: set[int]) -> dict:
+        """Parse the slow-loop model output into validated concept ops (§6.2).
 
-_DIFF_KEYS = tuple(Change)  # every last_change event doubles as a diff-count key
-
-
-def _merge_evidence(evidence_json, session_ids) -> list[int]:
-    try:
-        existing = json.loads(evidence_json) if evidence_json else []
-    except (json.JSONDecodeError, TypeError):
-        existing = []
-    return sorted(set(existing) | set(session_ids))
-
-
-def _zero() -> dict:
-    return {k: 0 for k in _DIFF_KEYS}
-
-
-# ── Concept consolidation (§6) — slow loop: cluster patterns into framework concepts ──
-
-def propose_concept_ops(patterns: list[dict], concepts: list[dict]) -> dict:
-    """Ask Qwen to cluster unclustered patterns into framework concepts; validated ops."""
-    reply = qwen.chat(
-        qwen.render_prompt("concept_user.jinja", patterns=patterns, concepts=concepts),
-        system=qwen.render_prompt("concept_system.jinja", frameworks=list(FRAMEWORKS)),
-        model=config.QWEN_CHAT_MODEL,
-    )
-    return parse_concept_ops(reply, {p["id"] for p in patterns}, {c["id"] for c in concepts})
-
-
-def parse_concept_ops(raw: str, known_pattern_ids: set[int], known_concept_ids: set[int]) -> dict:
-    """Parse the slow-loop model output into validated concept ops (§6.2).
-
-    `assign` links an unclustered pattern to an EXISTING concept; `new_concept` groups
-    patterns into a fresh concept docked to a fixed framework. Unknown pattern/concept
-    ids and non-fixed frameworks are dropped (the model can only touch what it saw).
-    """
-    text = _strip_fences(raw)
-    try:
-        data = json.loads(text)
-    except (json.JSONDecodeError, TypeError) as e:
-        raise ConsolidationError(f"not JSON: {e}") from e
-    if not isinstance(data, dict):
-        raise ConsolidationError("expected a JSON object")
-    return {
-        "assign": _clean_assign(data.get("assign"), known_pattern_ids, known_concept_ids),
-        "new_concept": _clean_new_concepts(data.get("new_concept"), known_pattern_ids),
-    }
-
-
-def _clean_assign(value: object, known_pattern_ids: set[int], known_concept_ids: set[int]) -> list[dict]:
-    """pattern→existing-concept links; both ids known, one assignment per pattern."""
-    if not isinstance(value, list):
-        return []
-    out, seen = [], set()
-    for item in value:
-        if not isinstance(item, dict):
-            continue
+        `assign` links an unclustered pattern to an EXISTING concept; `new_concept` groups
+        patterns into a fresh concept docked to a fixed framework. Unknown pattern/concept
+        ids and non-fixed frameworks are dropped (the model can only touch what it saw).
+        """
+        text = Consolidator._strip_fences(raw)
         try:
-            pid, cid = int(item.get("pattern_id")), int(item.get("concept_id"))
-        except (TypeError, ValueError):
-            continue
-        if pid in known_pattern_ids and cid in known_concept_ids and pid not in seen:
-            seen.add(pid)
-            out.append({"pattern_id": pid, "concept_id": cid})
-    return out
+            data = json.loads(text)
+        except (json.JSONDecodeError, TypeError) as e:
+            raise ConsolidationError(f"not JSON: {e}") from e
+        if not isinstance(data, dict):
+            raise ConsolidationError("expected a JSON object")
+        return {
+            "assign": Consolidator._clean_assign(data.get("assign"), known_pattern_ids, known_concept_ids),
+            "new_concept": Consolidator._clean_new_concepts(data.get("new_concept"), known_pattern_ids),
+        }
 
+    @staticmethod
+    def _clean_assign(value: object, known_pattern_ids: set[int], known_concept_ids: set[int]) -> list[dict]:
+        """pattern→existing-concept links; both ids known, one assignment per pattern."""
+        if not isinstance(value, list):
+            return []
+        out, seen = [], set()
+        for item in value:
+            if not isinstance(item, dict):
+                continue
+            try:
+                pid, cid = int(item.get("pattern_id")), int(item.get("concept_id"))
+            except (TypeError, ValueError):
+                continue
+            if pid in known_pattern_ids and cid in known_concept_ids and pid not in seen:
+                seen.add(pid)
+                out.append({"pattern_id": pid, "concept_id": cid})
+        return out
 
-def _clean_new_concepts(value: object, known_pattern_ids: set[int]) -> list[dict]:
-    """New concepts; framework must be fixed, >= CONCEPT_NEW_MIN_MEMBERS known patterns,
-    each pattern used by at most one new concept."""
-    if not isinstance(value, list):
-        return []
-    out, used = [], set()
-    for item in value:
-        if not isinstance(item, dict):
-            continue
-        label = str(item.get("label", "")).strip()
-        framework = str(item.get("framework", "")).strip().lower()
-        if not label or framework not in FRAMEWORKS:
-            continue
-        pids = [p for p in _clean_int_ids(item.get("pattern_ids"), known_pattern_ids) if p not in used]
-        if len(pids) < config.CONCEPT_NEW_MIN_MEMBERS:
-            continue
-        used.update(pids)
-        out.append({"label": label, "framework": framework, "pattern_ids": pids})
-    return out
+    @staticmethod
+    def _clean_new_concepts(value: object, known_pattern_ids: set[int]) -> list[dict]:
+        """New concepts; framework must be fixed, >= CONCEPT_NEW_MIN_MEMBERS known patterns,
+        each pattern used by at most one new concept."""
+        if not isinstance(value, list):
+            return []
+        out, used = [], set()
+        for item in value:
+            if not isinstance(item, dict):
+                continue
+            label = str(item.get("label", "")).strip()
+            framework = str(item.get("framework", "")).strip().lower()
+            if not label or framework not in FRAMEWORKS:
+                continue
+            pids = [p for p in Consolidator._clean_int_ids(item.get("pattern_ids"), known_pattern_ids)
+                    if p not in used]
+            if len(pids) < config.CONCEPT_NEW_MIN_MEMBERS:
+                continue
+            used.update(pids)
+            out.append({"label": label, "framework": framework, "pattern_ids": pids})
+        return out
 
+    @staticmethod
+    def noisy_or(strengths: list[float]) -> float:
+        """Probabilistic union of member strengths: 1 - Π(1 - s). Empty → 0.0 (§6.3).
 
-def noisy_or(strengths: list[float]) -> float:
-    """Probabilistic union of member strengths: 1 - Π(1 - s). Empty → 0.0 (§6.3).
+        Many cross-stroke instances of one mechanism combine into a strong concept — a
+        limiter mentioned across forehand, backhand and serve reads as real even when each
+        single pattern is mild.
+        """
+        product = 1.0
+        for s in strengths:
+            product *= (1.0 - s)
+        return round(1.0 - product, 6)
 
-    Many cross-stroke instances of one mechanism combine into a strong concept — a
-    limiter mentioned across forehand, backhand and serve reads as real even when each
-    single pattern is mild.
-    """
-    product = 1.0
-    for s in strengths:
-        product *= (1.0 - s)
-    return round(1.0 - product, 6)
-
-
-def concept_valence(members: list[dict]) -> str:
-    """Derive a concept's valence_state from its member patterns' lifecycle (§6.3):
-    a relapsed member → 'regressed'; any active → 'weakness'; any resolving → 'improving';
-    else (all resolved/faded) → 'consolidated'."""
-    if any(m.get("last_change") == Change.RELAPSED for m in members):
-        return "regressed"
-    statuses = {m["status"] for m in members}
-    if Status.ACTIVE in statuses:
-        return "weakness"
-    if Status.RESOLVING in statuses:
-        return "improving"
-    return "consolidated"
+    @staticmethod
+    def concept_valence(members: list[dict]) -> str:
+        """Derive a concept's valence_state from its member patterns' lifecycle (§6.3):
+        a relapsed member → 'regressed'; any active → 'weakness'; any resolving → 'improving';
+        else (all resolved/faded) → 'consolidated'."""
+        if any(m.get("last_change") == Change.RELAPSED for m in members):
+            return "regressed"
+        statuses = {m["status"] for m in members}
+        if Status.ACTIVE in statuses:
+            return "weakness"
+        if Status.RESOLVING in statuses:
+            return "improving"
+        return "consolidated"

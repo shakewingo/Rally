@@ -8,53 +8,47 @@ import json
 import pytest
 
 from app import qwen
-from app.consolidate import (
-    Consolidator,
-    ConsolidationError,
-    concept_valence,
-    noisy_or,
-    parse_concept_ops,
-)
+from app.consolidate import Consolidator, ConsolidationError
 from app.models import Change, Status
 
 
 # ── noisy_or ──────────────────────────────────────────────────────────────────
 
 def test_noisy_or_empty_is_zero():
-    assert noisy_or([]) == 0.0
+    assert Consolidator.noisy_or([]) == 0.0
 
 
 def test_noisy_or_single_is_itself():
-    assert noisy_or([0.7]) == pytest.approx(0.7)
+    assert Consolidator.noisy_or([0.7]) == pytest.approx(0.7)
 
 
 def test_noisy_or_combines_toward_one():
-    assert noisy_or([0.5, 0.5]) == pytest.approx(0.75)
-    assert noisy_or([0.5, 0.5, 0.5]) == pytest.approx(0.875)
+    assert Consolidator.noisy_or([0.5, 0.5]) == pytest.approx(0.75)
+    assert Consolidator.noisy_or([0.5, 0.5, 0.5]) == pytest.approx(0.875)
 
 
 # ── concept_valence ─────────────────────────────────────────────────────────────
 
 def test_valence_relapsed_member_regressed():
     members = [{"status": Status.ACTIVE, "last_change": Change.RELAPSED}]
-    assert concept_valence(members) == "regressed"
+    assert Consolidator.concept_valence(members) == "regressed"
 
 
 def test_valence_any_active_is_weakness():
     members = [{"status": Status.ACTIVE, "last_change": Change.REINFORCED},
                {"status": Status.RESOLVED, "last_change": Change.RESOLVED}]
-    assert concept_valence(members) == "weakness"
+    assert Consolidator.concept_valence(members) == "weakness"
 
 
 def test_valence_resolving_is_improving():
     members = [{"status": Status.RESOLVING, "last_change": Change.IMPROVING}]
-    assert concept_valence(members) == "improving"
+    assert Consolidator.concept_valence(members) == "improving"
 
 
 def test_valence_all_settled_is_consolidated():
     members = [{"status": Status.RESOLVED, "last_change": Change.RESOLVED},
                {"status": Status.FADED, "last_change": Change.FADED}]
-    assert concept_valence(members) == "consolidated"
+    assert Consolidator.concept_valence(members) == "consolidated"
 
 
 # ── parse_concept_ops ───────────────────────────────────────────────────────────
@@ -65,7 +59,7 @@ def test_parse_valid_ops():
         "new_concept": [{"label": "core_engagement", "framework": "trunk_stability",
                          "pattern_ids": [4, 5]}],
     })
-    ops = parse_concept_ops(raw, {3, 4, 5}, {1})
+    ops = Consolidator.parse_concept_ops(raw, {3, 4, 5}, {1})
     assert ops["assign"] == [{"pattern_id": 3, "concept_id": 1}]
     assert ops["new_concept"][0]["label"] == "core_engagement"
     assert ops["new_concept"][0]["pattern_ids"] == [4, 5]
@@ -76,7 +70,7 @@ def test_parse_drops_unknown_ids_and_bad_framework():
         "assign": [{"pattern_id": 99, "concept_id": 1}],          # unknown pattern → dropped
         "new_concept": [{"label": "x", "framework": "not_a_framework", "pattern_ids": [4]}],
     })
-    ops = parse_concept_ops(raw, {4}, {1})
+    ops = Consolidator.parse_concept_ops(raw, {4}, {1})
     assert ops["assign"] == []
     assert ops["new_concept"] == []  # bad framework dropped
 
@@ -84,12 +78,12 @@ def test_parse_drops_unknown_ids_and_bad_framework():
 def test_parse_strips_fences():
     raw = "```json\n" + json.dumps({"new_concept": [
         {"label": "toss", "framework": "serve_mechanics", "pattern_ids": [1]}]}) + "\n```"
-    assert parse_concept_ops(raw, {1}, set())["new_concept"][0]["label"] == "toss"
+    assert Consolidator.parse_concept_ops(raw, {1}, set())["new_concept"][0]["label"] == "toss"
 
 
 def test_parse_garbage_raises():
     with pytest.raises(ConsolidationError):
-        parse_concept_ops("sorry, no json", set(), set())
+        Consolidator.parse_concept_ops("sorry, no json", set(), set())
 
 
 # ── Consolidator.run_concepts (real SQLite, qwen faked) ──────────────────────────

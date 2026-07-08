@@ -229,7 +229,7 @@ def test_parse_ops_valid():
         "new_patterns": [{"statement": "s", "dimension": "backhand", "observation_ids": [6]}],
         "session_ratings": {"backhand": 40},
     })
-    ops = consolidate.parse_ops(raw, {3}, {5, 6})
+    ops = Consolidator.parse_ops(raw, {3}, {5, 6})
     assert ops["matches"] == [{"observation_id": 5, "pattern_id": 3}]
     assert ops["new_patterns"] == [{"statement": "s", "dimension": "backhand", "observation_ids": [6]}]
     assert ops["session_ratings"] == {"backhand": 40.0}
@@ -237,12 +237,12 @@ def test_parse_ops_valid():
 
 def test_parse_ops_strips_fences():
     raw = '```json\n{"matches":[],"new_patterns":[],"session_ratings":{}}\n```'
-    assert consolidate.parse_ops(raw, set(), set()) == {
+    assert Consolidator.parse_ops(raw, set(), set()) == {
         "matches": [], "new_patterns": [], "session_ratings": {}}
 
 
 def test_parse_ops_missing_keys_default_empty():
-    assert consolidate.parse_ops("{}", set(), set()) == {
+    assert Consolidator.parse_ops("{}", set(), set()) == {
         "matches": [], "new_patterns": [], "session_ratings": {}}
 
 
@@ -253,31 +253,31 @@ def test_parse_ops_drops_unknown_and_duplicate_ids():
                     {"observation_id": 99, "pattern_id": 3}],  # obs 99 unknown
         "new_patterns": [{"statement": "s", "dimension": "serve", "observation_ids": [6, 77]}],
     })
-    ops = consolidate.parse_ops(raw, {3}, {5, 6})
+    ops = Consolidator.parse_ops(raw, {3}, {5, 6})
     assert ops["matches"] == [{"observation_id": 5, "pattern_id": 3}]
     assert ops["new_patterns"][0]["observation_ids"] == [6]
 
 
 def test_parse_ops_unknown_dimension_becomes_general():
     raw = _json.dumps({"new_patterns": [{"statement": "s", "dimension": "dropshot"}]})
-    assert consolidate.parse_ops(raw, set(), set())["new_patterns"][0]["dimension"] == "general"
+    assert Consolidator.parse_ops(raw, set(), set())["new_patterns"][0]["dimension"] == "general"
 
 
 def test_parse_ops_drops_blank_statement():
     raw = _json.dumps({"new_patterns": [{"statement": "  ", "dimension": "serve"}]})
-    assert consolidate.parse_ops(raw, set(), set())["new_patterns"] == []
+    assert Consolidator.parse_ops(raw, set(), set())["new_patterns"] == []
 
 
 def test_parse_ops_ratings_drop_general_and_clamp():
     raw = _json.dumps({"session_ratings": {"backhand": 150, "general": 50, "serve": -5}})
-    assert consolidate.parse_ops(raw, set(), set())["session_ratings"] == {"backhand": 100.0, "serve": 0.0}
+    assert Consolidator.parse_ops(raw, set(), set())["session_ratings"] == {"backhand": 100.0, "serve": 0.0}
 
 
 def test_parse_ops_garbage_raises():
     with pytest.raises(consolidate.ConsolidationError):
-        consolidate.parse_ops("hello not json", set(), set())
+        Consolidator.parse_ops("hello not json", set(), set())
 
 
 def test_parse_ops_non_dict_raises():
     with pytest.raises(consolidate.ConsolidationError):
-        consolidate.parse_ops("[1,2,3]", set(), set())
+        Consolidator.parse_ops("[1,2,3]", set(), set())
