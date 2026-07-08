@@ -8,7 +8,7 @@ from app.models import STROKES
 
 
 def test_render_static_template():
-    text = qwen.render_prompt("consolidation_system.jinja")
+    text = qwen.render_prompt("pattern_system.jinja")
     assert "JSON object" in text
 
 
@@ -23,14 +23,14 @@ def test_missing_variable_raises():
         qwen.render_prompt("extraction_system.jinja")  # `strokes` not provided
 
 
-def test_consolidation_user_renders_one_line_per_observation():
+def test_pattern_user_renders_one_line_per_observation():
     obs = [
         {"id": 10, "session_id": 1, "stroke": "backhand", "situation": None, "outcome": "long",
          "error_pattern": None, "evidence_type": "issue"},
         {"id": 11, "session_id": 2, "stroke": "serve", "situation": None, "outcome": "aces",
          "error_pattern": None, "evidence_type": "improvement"},
     ]
-    out = qwen.render_prompt("consolidation_user.jinja", observations=obs, patterns=[])
+    out = qwen.render_prompt("pattern_user.jinja", observations=obs, patterns=[])
     assert "obs=10 [session 1] backhand · type=issue · outcome=long" in out
     assert "obs=11 [session 2] serve · type=improvement · outcome=aces" in out
     assert "(none yet)" in out  # no patterns

@@ -130,7 +130,7 @@ def list_sessions(agent: MemoryAgent = Depends(get_agent)):
 @app.post("/api/consolidate")
 def consolidate_endpoint(agent: MemoryAgent = Depends(get_agent)):
     """Consolidate sessions past the cursor into patterns + scores; returns the diff."""
-    return agent.consolidator.run()
+    return agent.consolidator.run_pattern()
 
 
 @app.post("/api/concepts/consolidate")

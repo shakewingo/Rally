@@ -176,8 +176,8 @@ class Consolidator:
     def propose_ops(observations: list[dict], patterns: list[dict]) -> dict:
         """Ask Qwen to connect observations to patterns; returns a validated ops dict."""
         reply = qwen.chat(
-            qwen.render_prompt("consolidation_user.jinja", observations=observations, patterns=patterns),
-            system=qwen.render_prompt("consolidation_system.jinja"),
+            qwen.render_prompt("pattern_user.jinja", observations=observations, patterns=patterns),
+            system=qwen.render_prompt("pattern_system.jinja"),
             model=config.QWEN_CHAT_MODEL,
         )
         return Consolidator.parse_ops(reply, {p["id"] for p in patterns}, {o["id"] for o in observations})
