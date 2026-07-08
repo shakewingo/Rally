@@ -92,6 +92,17 @@ const DIM_LABEL: Record<string, string> = {
 }
 export const dimLabel = (d: string) => DIM_LABEL[d] ?? d.charAt(0).toUpperCase() + d.slice(1)
 
+// Framework (mechanism-axis) slugs → readable labels. `focus` is now a framework key.
+const FRAMEWORK_LABEL: Record<string, string> = {
+  trunk_stability: 'Trunk stability',
+  kinetic_chain: 'Kinetic chain',
+  footwork_positioning: 'Footwork & positioning',
+  contact_timing: 'Contact & timing',
+  serve_mechanics: 'Serve mechanics',
+}
+export const frameworkLabel = (f: string) =>
+  FRAMEWORK_LABEL[f] ?? f.replace(/_/g, ' ').replace(/^\w/, (c) => c.toUpperCase())
+
 // Lifecycle tag → { label, ink, bg }. One table for every Change/Tag value —
 // shared by the Scout Report badges (Tag) and the Journal diff chips (Consolidation).
 export const TAG_STYLE: Record<string, { label: string; ink: string; bg: string }> = {

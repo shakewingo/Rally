@@ -139,6 +139,12 @@ def consolidate_concepts_endpoint(agent: MemoryAgent = Depends(get_agent)):
     return agent.consolidator.run_concepts()
 
 
+@app.get("/api/frameworks")
+def get_frameworks(agent: MemoryAgent = Depends(get_agent)):
+    """Framework axis: per-framework health / band / trend + its concept tree (§7)."""
+    return agent.memory.framework_health()
+
+
 @app.get("/api/concepts")
 def get_concepts(agent: MemoryAgent = Depends(get_agent)):
     """The emergent framework → concept → pattern tree (Scout Report hierarchy)."""

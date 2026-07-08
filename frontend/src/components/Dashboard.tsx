@@ -1,5 +1,5 @@
 import type { Dim, Scores } from '../types'
-import { DIM_ORDER, dimLabel } from '../types'
+import { DIM_ORDER, dimLabel, frameworkLabel } from '../types'
 
 // ---- Radar (custom SVG hexagon; full aesthetic control) ----
 
@@ -154,12 +154,12 @@ export default function Dashboard({ scores }: { scores: Scores }) {
         <div className="mt-5 pt-4" style={{ borderTop: '1px solid var(--line)' }}>
           <div className="eyebrow" style={{ color: 'var(--blue)' }}>Current focus</div>
           <div className="text-[15px] font-semibold mt-1">
-            {scores.focus ? dimLabel(scores.focus) : 'No clear focus yet'}
+            {scores.focus ? frameworkLabel(scores.focus) : 'No clear focus yet'}
           </div>
           <div className="text-xs mt-0.5" style={{ color: 'var(--muted)' }}>
             {scores.focus
-              ? 'lowest dimension with a strong, confirmed pattern'
-              : 'set once a pattern reaches strength ≥ 0.6 — keep logging'}
+              ? 'your biggest cross-cutting limiter right now'
+              : 'set once a live weakness emerges across your strokes — keep logging'}
           </div>
         </div>
       </div>

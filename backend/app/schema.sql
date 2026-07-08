@@ -69,11 +69,19 @@ CREATE TABLE IF NOT EXISTS concepts (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
     label         TEXT NOT NULL,                  -- slug, e.g. 'core_engagement'
     framework     TEXT NOT NULL,                  -- one of the fixed FRAMEWORKS
-    severity      REAL NOT NULL DEFAULT 0.5,      -- noisy-OR of member pattern severities (derived)
-    valence_state TEXT NOT NULL DEFAULT 'weakness', -- weakness | improving | consolidated | regressed
-    status        TEXT NOT NULL DEFAULT 'active', -- active | faded (aggregated from members)
     last_change   TEXT,                           -- latest concept run's event: new | assigned
     created_at    TEXT NOT NULL DEFAULT (datetime('now'))
+    -- severity / valence_state / status are DERIVED ON READ from member patterns
+    -- (memory.list_concepts), never cached — so fast-loop member decay flows through
+    -- immediately with no stale snapshot (§4 redesign).
+);
+
+-- Framework health trend: one snapshot per framework per slow (concept) run.
+CREATE TABLE IF NOT EXISTS framework_score_history (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    framework  TEXT NOT NULL,
+    health     REAL NOT NULL,                     -- 0..100, 100 = no live weakness
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
 -- ============ Tier 3: derived state (recomputable) ============

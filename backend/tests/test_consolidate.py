@@ -196,17 +196,8 @@ def test_get_scores_overall_mean_and_no_focus(conn):
     assert s["dimensions"][0]["delta"] == 0.0
 
 
-def test_current_focus_lowest_scoring_with_strong_pattern(conn):
-    conn.execute("UPDATE dimension_scores SET score=30 WHERE dimension='backhand'")
-    conn.execute("UPDATE dimension_scores SET score=60 WHERE dimension='serve'")
-    conn.execute("INSERT INTO patterns (statement,dimension,severity,status) VALUES ('b','backhand',0.7,'active')")
-    conn.execute("INSERT INTO patterns (statement,dimension,severity,status) VALUES ('s','serve',0.7,'active')")
-    assert Memory(conn).current_focus() == "backhand"
-
-
-def test_current_focus_ignores_weak_patterns(conn):
-    conn.execute("INSERT INTO patterns (statement,dimension,severity,status) VALUES ('b','backhand',0.4,'active')")
-    assert Memory(conn).current_focus() is None
+# Root-cause focus is now framework-based (memory.current_focus over the framework axis);
+# it is covered in tests/test_frameworks.py.
 
 
 def test_list_patterns_hides_faded_by_default(conn):

@@ -50,7 +50,7 @@ def test_assemble_context(conn):
     assert statements == ["slice floats long", "weak second serve"]   # severity desc, active only
     assert "old thing" not in statements                              # faded excluded
     assert ctx["patterns"][0]["seen"] == 5
-    assert ctx["focus"] == "backhand"                                 # lowest score w/ active pattern >= 0.6
+    assert ctx["focus"] is None                                       # focus is framework-based; no concepts here
     assert [r["statement"] for r in ctx["resolved"]] == ["net rushing fixed"]
     bh = next(s for s in ctx["scores"] if s["dimension"] == "backhand")
     assert bh["score"] == 38 and bh["delta"] == -4.0

@@ -493,23 +493,6 @@ class Consolidator:
         ).fetchone()["n"]
         return since >= config.CONCEPT_CADENCE_N or unclustered >= config.CONCEPT_UNCLUSTERED_MIN
 
-    def _recompute_concept(self, concept_id: int) -> None:
-        members = self.conn.execute(
-            "SELECT severity, status, last_change FROM patterns WHERE concept_id=?", (concept_id,)
-        ).fetchall()
-        if not members:
-            return
-        members = [dict(m) for m in members]
-        severity = self.concept_severity(members)
-        valence = self.concept_valence(members)
-        status = Status.ACTIVE if any(
-            m["status"] in (Status.ACTIVE, Status.RESOLVING) for m in members
-        ) else Status.FADED
-        self.conn.execute(
-            "UPDATE concepts SET severity=?, valence_state=?, status=?, last_change='assigned' WHERE id=?",
-            (severity, valence, status, concept_id),
-        )
-
     def _load_unclustered_patterns(self) -> list[dict]:
         placeholders = ",".join("?" for _ in LIFECYCLE_STATUSES)
         rows = self.conn.execute(
@@ -593,53 +576,22 @@ class Consolidator:
             out.append({"label": label, "framework": framework, "pattern_ids": pids})
         return out
 
-    @staticmethod
-    def concept_severity(members: list[dict]) -> float:
-        """Concept severity = mean of member pattern severities (§6.3). Empty → 0.0.
-
-        A `resolved` member is counted as ~0 — a fixed weakness is no longer loud, so
-        resolving a sub-mechanism should drag the concept (and thus its framework health)
-        DOWN, not keep it elevated at its frozen severity. `faded` members keep their (low)
-        severity so a dormant history reads low but non-zero. This is a concept-local
-        read-time projection; it never mutates a pattern's own severity.
-        """
-        if not members:
-            return 0.0
-        vals = [0.0 if m["status"] == Status.RESOLVED else m["severity"] for m in members]
-        return round(sum(vals) / len(vals), 6)
-
-    @staticmethod
-    def concept_valence(members: list[dict]) -> str:
-        """Derive a concept's valence_state from its member patterns' lifecycle (§6.3):
-        a relapsed member → 'regressed'; any active → 'weakness'; any resolving → 'improving';
-        else (all resolved/faded) → 'consolidated'."""
-        if any(m.get("last_change") == Change.RELAPSED for m in members):
-            return "regressed"
-        statuses = {m["status"] for m in members}
-        if Status.ACTIVE in statuses:
-            return "weakness"
-        if Status.RESOLVING in statuses:
-            return "improving"
-        return "consolidated"
-
     def apply_concept_ops(self, ops: dict) -> dict:
         """Apply concept ops mechanically (§6.2). new_concept creates + assigns members;
-        assign links a still-unclustered pattern to an existing concept (assignment is
-        sticky — a pattern already clustered is never moved). Touched concepts have their
-        noisy-OR severity + valence_state recomputed from members."""
-        touched: set[int] = set()
+        assign links a still-unclustered pattern to an existing concept (sticky — a pattern
+        already clustered is never moved). Concept severity/valence/status are DERIVED ON
+        READ (memory.list_concepts), so nothing is recomputed or cached here."""
         created = 0
         for nc in ops["new_concept"]:
             cid = self.conn.execute(
-                "INSERT INTO concepts (label, framework, last_change) VALUES (?, ?, ?)",
-                (nc["label"], nc["framework"], "new"),
+                "INSERT INTO concepts (label, framework, last_change) VALUES (?, ?, 'new')",
+                (nc["label"], nc["framework"]),
             ).lastrowid
             for pid in nc["pattern_ids"]:
                 self.conn.execute(
                     "UPDATE patterns SET concept_id=? WHERE id=? AND concept_id IS NULL", (cid, pid)
                 )
             created += 1
-            touched.add(cid)
 
         assigned = 0
         for a in ops["assign"]:
@@ -649,12 +601,20 @@ class Consolidator:
             )
             if cur.rowcount:
                 assigned += 1
-                touched.add(a["concept_id"])
-
-        for cid in touched:
-            self._recompute_concept(cid)
+                self.conn.execute(
+                    "UPDATE concepts SET last_change='assigned' WHERE id=?", (a["concept_id"],)
+                )
         return {"assigned": assigned, "created": created}
-      
+
+    def _snapshot_framework_health(self) -> None:
+        """Record one health point per framework for the trend line (§7), at each slow run."""
+        from .memory import Memory  # read layer; local import documents the write→read direction
+        for f in Memory(self.conn).framework_health():
+            self.conn.execute(
+                "INSERT INTO framework_score_history (framework, health) VALUES (?, ?)",
+                (f["framework"], f["health"]),
+            )
+
     def run_concepts(self) -> dict:
         """Cluster currently-unclustered patterns into concepts docked to frameworks (§6).
 
@@ -675,5 +635,6 @@ class Consolidator:
         )
         if status == "ok":
             self._set_cursor(_CONCEPT_CURSOR, self._max_session_id())
+            self._snapshot_framework_health()
             return {"run_id": run_id, "status": "ok", "diff": diff}
         return {"run_id": run_id, "status": "failed", "diff": {"assigned": 0, "created": 0}}
