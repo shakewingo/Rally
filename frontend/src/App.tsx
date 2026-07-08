@@ -1,18 +1,13 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import type { Briefing, Pattern, Scores, Session } from './types'
-import { dimLabel } from './types'
+import { DIFF_ORDER, TAG_STYLE, dimLabel } from './types'
 import Dashboard from './components/Dashboard'
 import ScoutReport from './components/ScoutReport'
 import Journal from './components/Journal'
 
 function formatDiff(d: Record<string, number>): string {
-  const parts: string[] = []
-  if (d.new) parts.push(`${d.new} new`)
-  if (d.reinforced) parts.push(`${d.reinforced} strengthened`)
-  if (d.decayed) parts.push(`${d.decayed} fading`)
-  if (d.faded) parts.push(`${d.faded} faded`)
-  if (d.resolved) parts.push(`${d.resolved} resolved`)
+  const parts = DIFF_ORDER.filter((k) => d[k]).map((k) => `${d[k]} ${TAG_STYLE[k].label}`)
   return parts.length
     ? `Rally updated its notes — ${parts.join(' · ')}`
     : 'Logged. No memory change this time.'

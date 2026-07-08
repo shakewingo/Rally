@@ -44,7 +44,9 @@ function Group({ label, patterns }: { label: string; patterns: Pattern[] }) {
 
 export default function ScoutReport({ patterns }: { patterns: Pattern[] }) {
   const [activeOnly, setActiveOnly] = useState(false)
-  const active = patterns.filter((p) => p.status === 'active')
+  // 'resolving' is a live concern (improving, not yet confirmed fixed) — show it in
+  // the Active group; its 'resolving' badge sets it apart.
+  const active = patterns.filter((p) => p.status === 'active' || p.status === 'resolving')
   const resolved = patterns.filter((p) => p.status === 'resolved')
   const faded = patterns.filter((p) => p.status === 'faded')
   const meta = `active: ${active.length} · faded: ${faded.length} · resolved: ${resolved.length}`

@@ -1,30 +1,25 @@
 import type { Consolidation, Observation, Session } from '../types'
-import { dimLabel } from '../types'
-
-const DIFF_TAGS: { key: keyof Consolidation; label: string; ink: string; bg: string }[] = [
-  { key: 'new', label: 'new', ink: '#3a5fc4', bg: '#eaeff8' },
-  { key: 'reinforced', label: 'strengthened', ink: '#3f8a5e', bg: '#edf4ee' },
-  { key: 'decayed', label: 'fading', ink: '#9a8757', bg: '#f4efe2' },
-  { key: 'faded', label: 'faded', ink: '#a8a29e', bg: '#f0ece4' },
-  { key: 'resolved', label: 'resolved', ink: '#3f8a5e', bg: '#e6f1ea' },
-]
+import { DIFF_ORDER, TAG_STYLE, dimLabel } from '../types'
 
 function DiffTags({ c }: { c: Consolidation }) {
-  const shown = DIFF_TAGS.filter((t) => c[t.key] > 0)
+  const shown = DIFF_ORDER.filter((k) => c[k] > 0)
   if (shown.length === 0) {
     return <span className="mono text-[10.5px]" style={{ color: 'var(--faint)' }}>no memory change</span>
   }
   return (
     <div className="flex flex-wrap gap-1.5">
-      {shown.map((t) => (
-        <span
-          key={t.key}
-          className="mono"
-          style={{ fontSize: 10.5, fontWeight: 600, color: t.ink, background: t.bg, padding: '2px 7px', borderRadius: 5 }}
-        >
-          {c[t.key]} {t.label}
-        </span>
-      ))}
+      {shown.map((k) => {
+        const t = TAG_STYLE[k]
+        return (
+          <span
+            key={k}
+            className="mono"
+            style={{ fontSize: 10.5, fontWeight: 600, color: t.ink, background: t.bg, padding: '2px 7px', borderRadius: 5 }}
+          >
+            {c[k]} {t.label}
+          </span>
+        )
+      })}
     </div>
   )
 }

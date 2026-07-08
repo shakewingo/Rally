@@ -13,15 +13,22 @@ export interface Scores {
   streak: number
 }
 
+// Durable pattern lifecycle — mirrors backend models.Status.
+export type Status = 'active' | 'resolving' | 'resolved' | 'faded'
+// Scout Report lifecycle tag — mirrors what backend memory._pattern_tag can emit.
+export type Tag =
+  | 'new' | 'reinforced' | 'improving' | 'resolving' | 'resolved'
+  | 'relapsed' | 'reactivated' | 'fading' | 'faded'
+
 export interface Pattern {
   id: number
   statement: string
   dimension: string
   strength: number
   reinforced_count: number
-  status: 'active' | 'faded' | 'resolved'
+  status: Status
   seen: number
-  tag: 'new' | 'reinforced' | 'fading' | 'resolved' | 'faded'
+  tag: Tag
   last_change: string | null
 }
 
@@ -35,12 +42,16 @@ export interface Observation {
   source_ref: string | null
 }
 
+// One count per backend Change event (consolidate._DIFF_KEYS).
 export interface Consolidation {
   new: number
   reinforced: number
-  decayed: number
-  faded: number
+  improving: number
   resolved: number
+  relapsed: number
+  reactivated: number
+  fading: number
+  faded: number
 }
 
 export interface Session {
@@ -81,11 +92,21 @@ const DIM_LABEL: Record<string, string> = {
 }
 export const dimLabel = (d: string) => DIM_LABEL[d] ?? d.charAt(0).toUpperCase() + d.slice(1)
 
-// Scout Report tag → { label, ink, bg }.
+// Lifecycle tag → { label, ink, bg }. One table for every Change/Tag value —
+// shared by the Scout Report badges (Tag) and the Journal diff chips (Consolidation).
 export const TAG_STYLE: Record<string, { label: string; ink: string; bg: string }> = {
   new: { label: 'new', ink: '#3a5fc4', bg: '#eaeff8' },
   reinforced: { label: 'strengthened', ink: '#3f8a5e', bg: '#edf4ee' },
-  fading: { label: 'fading', ink: '#9a8757', bg: '#f4efe2' },
+  improving: { label: 'improving', ink: '#3f8a5e', bg: '#edf4ee' },
+  resolving: { label: 'resolving', ink: '#3f8a5e', bg: '#edf4ee' },
   resolved: { label: 'resolved', ink: '#3f8a5e', bg: '#e6f1ea' },
+  relapsed: { label: 'relapsed', ink: '#b0553f', bg: '#f6e7e1' },
+  reactivated: { label: 'reactivated', ink: '#b07a3f', bg: '#f4ecdf' },
+  fading: { label: 'fading', ink: '#9a8757', bg: '#f4efe2' },
   faded: { label: 'faded', ink: '#a8a29e', bg: '#f0ece4' },
 }
+
+// Journal diff chips, in display order — the Change events a consolidation reports.
+export const DIFF_ORDER: (keyof Consolidation)[] = [
+  'new', 'reinforced', 'improving', 'resolved', 'relapsed', 'reactivated', 'fading', 'faded',
+]
