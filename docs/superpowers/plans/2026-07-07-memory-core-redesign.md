@@ -288,7 +288,7 @@ git commit -m "feat(memory): extraction prompts classify observation valence"
 - Modify: `backend/app/schema.sql` (patterns: `improvement_count`, `relapse_count`, `runs_since_last_issue`, `concept_id` nullable; `status` may now hold `resolving`)
 - Modify: `backend/app/config.py` (`RESOLVE_IMPROVEMENTS_K=2`, `RESOLVE_SILENT_RUNS_S=2`, `REMINDER_ONLY_DECAY_M=3`)
 - Modify: `backend/app/models.py` (`STATUSES = ("active","resolving","resolved","faded")`)
-- Modify: `backend/prompts/consolidation_system.jinja` + `consolidation_user.jinja` (new ops contract: `matches` by observation id + `new_patterns` referencing observation ids; drop LLM `resolve`; keep `session_ratings`)
+- Modify: `backend/prompts/pattern_system.jinja` + `pattern_user.jinja` (new ops contract: `matches` by observation id + `new_patterns` referencing observation ids; drop LLM `resolve`; keep `session_ratings`)
 - Modify: `backend/app/consolidate.py` (`parse_ops` → new contract; `_load_observations` also selects `id, evidence_type, recurrence_marker, intensity`; `apply_ops` → state machine)
 - Modify: `backend/app/memory.py` (`_pattern_tag` extended: `relapsed`, `resolving`, `reactivated`)
 - Test: `backend/tests/test_consolidate.py`, `backend/tests/test_consolidate_api.py`, new `backend/tests/test_state_machine.py`, new `backend/tests/test_replay.py`
