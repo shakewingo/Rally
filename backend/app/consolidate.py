@@ -27,13 +27,63 @@ class ConsolidationError(ValueError):
     """Raised when the model's consolidation output can't be parsed into ops."""
 
 
+_FAST_CURSOR = "consolidation_cursor"   # meta key: last session id the fast loop consumed
+_CONCEPT_CURSOR = "concept_cursor"      # meta key: last session id the slow loop ran at
+
+
 class Consolidator:
-    """Cursor-based fast-loop consolidation over one request-scoped connection."""
+    """Both reflection jobs over one request-scoped connection: the fast per-session loop
+    (`run`) and the slow concept loop (`run_concepts`). They share one propose→apply→log
+    spine (`_reflect`) and one parameterized cursor/run-log pair — a loop supplies only its
+    own gather + apply + which meta cursor / *_runs table to use."""
 
     def __init__(self, conn: sqlite3.Connection):
         self.conn = conn
 
-    # ── Orchestration — cursor-based run over sessions past the cursor ────────────
+    # ── Shared reflection infrastructure (used by both loops) ─────────────────────
+    def _reflect(self, propose_fn, apply_fn, log_fn) -> tuple[str, dict | None, int]:
+        """Propose→apply→log spine with the §4.1 fail-safe discipline centralized here.
+
+        One Qwen call PROPOSES ops; a propose/parse failure is caught, logged 'failed'
+        with empty ops, and returned WITHOUT applying — memory is never corrupted. On
+        success, ops are APPLIED and the run is logged 'ok'. Callers advance their cursor
+        only when status == 'ok'. Returns (status, diff_or_None, run_id).
+        """
+        try:
+            ops = propose_fn()
+        except Exception as e:  # LLM/parse failure — never corrupt state
+            return "failed", None, log_fn({}, "failed", str(e))
+        diff = apply_fn(ops)
+        return "ok", diff, log_fn(diff, "ok", None)
+
+    def _get_cursor(self, key: str) -> int:
+        row = self.conn.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
+        return int(row["value"]) if row else 0
+
+    def _set_cursor(self, key: str, value: int) -> None:
+        self.conn.execute(
+            "INSERT INTO meta (key, value) VALUES (?, ?) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            (key, str(value)),
+        )
+
+    def _log_run(self, table: str, ops_applied: dict, status: str = "ok",
+                 error: str | None = None, **extra) -> int:
+        """Insert a provenance row into a *_runs table. `extra` carries the table-specific
+        columns (cursor_start/cursor_end for the fast loop, patterns_scanned for the slow).
+        `table` and column names are internal literals, never user input."""
+        cols = [*extra.keys(), "ops_json", "status", "error"]
+        vals = [*extra.values(), json.dumps(ops_applied), status, error]
+        placeholders = ",".join("?" for _ in cols)
+        cur = self.conn.execute(
+            f"INSERT INTO {table} ({','.join(cols)}) VALUES ({placeholders})", vals
+        )
+        return cur.lastrowid
+
+    def _max_session_id(self) -> int:
+        return self.conn.execute("SELECT MAX(id) AS m FROM sessions").fetchone()["m"] or 0
+
+    # ── Fast loop (§5): match new observations to patterns, transition each per session ──
     def run(self) -> dict:
         """Consolidate all sessions past the cursor into patterns + scores.
 
@@ -41,7 +91,7 @@ class Consolidator:
         a zero diff (no decay). LLM/parse failure → the run is logged 'failed', the
         cursor and all patterns/scores are left untouched (safely retryable).
         """
-        cursor_start = self._get_cursor()
+        cursor_start = self._get_cursor(_FAST_CURSOR)
         new_sessions = self.conn.execute(
             "SELECT id, status FROM sessions WHERE id > ? ORDER BY id", (cursor_start,)
         ).fetchall()
@@ -53,35 +103,22 @@ class Consolidator:
         session_ids = [r["id"] for r in new_sessions if r["status"] == "ingested"]
         if not session_ids:
             # New sessions exist but all failed ingestion (no observations). Skip past them.
-            self._set_cursor(cursor_end)
+            self._set_cursor(_FAST_CURSOR, cursor_end)
             return {"run_id": None, "cursor_start": cursor_start, "cursor_end": cursor_end,
                     "status": "ok", "diff": _zero()}
 
         observations = self._load_observations(session_ids)
         patterns = self._load_patterns()
-        try:
-            ops = propose_ops(observations, patterns)
-        except Exception as e:  # LLM/parse failure — never corrupt memory
-            run_id = self._log_run(cursor_start, cursor_end, {}, status="failed", error=str(e))
-            return {"run_id": run_id, "cursor_start": cursor_start, "cursor_end": cursor_end,
-                    "status": "failed", "diff": _zero()}
-
-        diff = self.apply_ops(ops, session_ids)
-        run_id = self._log_run(cursor_start, cursor_end, diff, status="ok")
-        self._set_cursor(cursor_end)
-        return {"run_id": run_id, "cursor_start": cursor_start, "cursor_end": cursor_end,
-                "status": "ok", "diff": diff}
-
-    def _get_cursor(self) -> int:
-        row = self.conn.execute("SELECT value FROM meta WHERE key='consolidation_cursor'").fetchone()
-        return int(row["value"]) if row else 0
-
-    def _set_cursor(self, value: int) -> None:
-        self.conn.execute(
-            "INSERT INTO meta (key, value) VALUES ('consolidation_cursor', ?) "
-            "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-            (str(value),),
+        status, diff, run_id = self._reflect(
+            lambda: propose_ops(observations, patterns),
+            lambda ops: self.apply_ops(ops, session_ids),
+            lambda d, st, err: self._log_run("consolidation_runs", d, st, err,
+                                             cursor_start=cursor_start, cursor_end=cursor_end),
         )
+        if status == "ok":
+            self._set_cursor(_FAST_CURSOR, cursor_end)
+        return {"run_id": run_id, "cursor_start": cursor_start, "cursor_end": cursor_end,
+                "status": status, "diff": diff if status == "ok" else _zero()}
 
     def _load_observations(self, session_ids) -> list[dict]:
         placeholders = ",".join("?" for _ in session_ids)
@@ -104,15 +141,7 @@ class Consolidator:
         ).fetchall()
         return [dict(r) for r in rows]
 
-    def _log_run(self, cursor_start, cursor_end, ops_applied, status="ok", error=None) -> int:
-        cur = self.conn.execute(
-            "INSERT INTO consolidation_runs (cursor_start, cursor_end, ops_json, status, error) "
-            "VALUES (?, ?, ?, ?, ?)",
-            (cursor_start, cursor_end, json.dumps(ops_applied), status, error),
-        )
-        return cur.lastrowid
-
-    # ── Apply (§5) — mechanical strength math + DB writes ─────────────────────────
+    # ── Apply pattern transition and status updates ─────────────────────────
     def apply_ops(self, ops: dict, session_ids: list[int]) -> dict:
         """Apply consolidation ops mechanically and return the diff counts (§5).
 
@@ -232,12 +261,10 @@ class Consolidator:
                 (score_session_id, dimension, score),
             )
 
-    # ── Slow loop (§6): cluster unclustered patterns into framework concepts ──────
+    # ── Slow loop (§6): cluster ungrouped patterns into framework concepts ──────
     def should_run_concepts(self) -> bool:
         """Trigger = OR(sessions since last concept run >= N, unclustered active >= MIN)."""
-        row = self.conn.execute("SELECT MAX(id) AS m FROM sessions").fetchone()
-        max_sid = row["m"] or 0
-        since = max_sid - self._get_concept_cursor()
+        since = self._max_session_id() - self._get_cursor(_CONCEPT_CURSOR)
         unclustered = self.conn.execute(
             "SELECT COUNT(*) AS n FROM patterns WHERE concept_id IS NULL AND status='active'"
         ).fetchone()["n"]
@@ -255,15 +282,16 @@ class Consolidator:
         if not unclustered:
             return {"run_id": None, "status": "ok", "diff": {"assigned": 0, "created": 0}}
         concepts = self._load_concepts()
-        try:
-            ops = propose_concept_ops(unclustered, concepts)
-        except Exception as e:  # LLM/parse failure — never corrupt the graph
-            run_id = self._log_concept_run(len(unclustered), {}, status="failed", error=str(e))
-            return {"run_id": run_id, "status": "failed", "diff": {"assigned": 0, "created": 0}}
-        diff = self.apply_concept_ops(ops)
-        run_id = self._log_concept_run(len(unclustered), diff, status="ok")
-        self._set_concept_cursor(self.conn.execute("SELECT MAX(id) AS m FROM sessions").fetchone()["m"] or 0)
-        return {"run_id": run_id, "status": "ok", "diff": diff}
+        status, diff, run_id = self._reflect(
+            lambda: propose_concept_ops(unclustered, concepts),
+            lambda ops: self.apply_concept_ops(ops),
+            lambda d, st, err: self._log_run("concept_runs", d, st, err,
+                                             patterns_scanned=len(unclustered)),
+        )
+        if status == "ok":
+            self._set_cursor(_CONCEPT_CURSOR, self._max_session_id())
+            return {"run_id": run_id, "status": "ok", "diff": diff}
+        return {"run_id": run_id, "status": "failed", "diff": {"assigned": 0, "created": 0}}
 
     def apply_concept_ops(self, ops: dict) -> dict:
         """Apply concept ops mechanically (§6.2). new_concept creates + assigns members;
@@ -326,24 +354,6 @@ class Consolidator:
     def _load_concepts(self) -> list[dict]:
         rows = self.conn.execute("SELECT id, label, framework FROM concepts ORDER BY id").fetchall()
         return [dict(r) for r in rows]
-
-    def _get_concept_cursor(self) -> int:
-        row = self.conn.execute("SELECT value FROM meta WHERE key='concept_cursor'").fetchone()
-        return int(row["value"]) if row else 0
-
-    def _set_concept_cursor(self, value: int) -> None:
-        self.conn.execute(
-            "INSERT INTO meta (key, value) VALUES ('concept_cursor', ?) "
-            "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-            (str(value),),
-        )
-
-    def _log_concept_run(self, scanned, ops_applied, status="ok", error=None) -> int:
-        cur = self.conn.execute(
-            "INSERT INTO concept_runs (patterns_scanned, ops_json, status, error) VALUES (?, ?, ?, ?)",
-            (scanned, json.dumps(ops_applied), status, error),
-        )
-        return cur.lastrowid
 
 
 # ── Propose — one Qwen call links observations to patterns (§5 contract) ──────
@@ -469,7 +479,7 @@ def _clean_ratings(value: object) -> dict:
     return out
 
 
-# ── State machine (§5) — pure, unit-tested per transition-table cell ──────────
+# ── State machine (§5) based on per transition-table cell ──────────
 
 def reduce_evidence(observations: list[dict]) -> tuple[str, bool]:
     """Reduce a pattern's matched observations to (dominant_evidence, recurrence).
