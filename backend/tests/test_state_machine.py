@@ -65,6 +65,13 @@ def test_issue_on_active_reinforces():
     assert r["runs_since_last_issue"] == 0
 
 
+def test_issue_with_recurrence_on_active_relapses():
+    # the player's own regression language ("又回去啦") relapses a still-live weakness
+    r = Consolidator.pattern_transition(_state("active", 0.5), "issue", True)
+    assert r["status"] == "active" and r["last_change"] == "relapsed"
+    assert r["relapse_count"] == 1
+
+
 def test_issue_on_resolved_relapses():
     r = Consolidator.pattern_transition(_state("resolved", 0.4), "issue", False)
     assert r["status"] == "active" and r["last_change"] == "relapsed"

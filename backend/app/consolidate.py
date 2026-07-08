@@ -86,42 +86,6 @@ class Consolidator:
         return self.conn.execute("SELECT MAX(id) AS m FROM sessions").fetchone()["m"] or 0
 
     ### ── Fast loop (§5): match new observations to patterns, transition each per session ── ###
-    def run_pattern(self) -> dict:
-        """Consolidate all sessions past the cursor into patterns + scores.
-
-        Returns {run_id, cursor_start, cursor_end, status, diff}. No new sessions →
-        a zero diff (no decay). LLM/parse failure → the run is logged 'failed', the
-        cursor and all patterns/scores are left untouched (safely retryable).
-        """
-        cursor_start = self._get_cursor(_FAST_CURSOR)
-        new_sessions = self.conn.execute(
-            "SELECT id, status FROM sessions WHERE id > ? ORDER BY id", (cursor_start,)
-        ).fetchall()
-        if not new_sessions:
-            return {"run_id": None, "cursor_start": cursor_start, "cursor_end": cursor_start,
-                    "status": "ok", "diff": self._zero()}
-
-        cursor_end = new_sessions[-1]["id"]
-        session_ids = [r["id"] for r in new_sessions if r["status"] == "ingested"]
-        if not session_ids:
-            # New sessions exist but all failed ingestion (no observations). Skip past them.
-            self._set_cursor(_FAST_CURSOR, cursor_end)
-            return {"run_id": None, "cursor_start": cursor_start, "cursor_end": cursor_end,
-                    "status": "ok", "diff": self._zero()}
-
-        observations = self._load_observations(session_ids)
-        patterns = self._load_patterns()
-        status, diff, run_id = self._reflect(
-            lambda: self.propose_ops(observations, patterns),
-            lambda ops: self.apply_ops(ops, session_ids),
-            lambda d, st, err: self._log_run("consolidation_runs", d, st, err,
-                                             cursor_start=cursor_start, cursor_end=cursor_end),
-        )
-        if status == "ok":
-            self._set_cursor(_FAST_CURSOR, cursor_end)
-        return {"run_id": run_id, "cursor_start": cursor_start, "cursor_end": cursor_end,
-                "status": status, "diff": diff if status == "ok" else self._zero()}
-
     def _load_observations(self, session_ids) -> list[dict]:
         placeholders = ",".join("?" for _ in session_ids)
         rows = self.conn.execute(
@@ -142,53 +106,7 @@ class Consolidator:
             list(LIFECYCLE_STATUSES),
         ).fetchall()
         return [dict(r) for r in rows]
-
-    def apply_ops(self, ops: dict, session_ids: list[int]) -> dict:
-        """Apply consolidation ops mechanically and return the diff counts (§5).
-
-        The model's `matches` route each observation's evidence to a pattern; code
-        reduces per-pattern evidence and runs `pattern_transition`. Patterns not
-        matched this run reduce to NEUTRAL (no signal → decay/hold). new_patterns are
-        created and excluded from the transition pass so a pattern never fades the run
-        it's born.
-        """
-        obs = self._load_obs_by_id(
-            [m["observation_id"] for m in ops["matches"]]
-            + [oid for np in ops["new_patterns"] for oid in np["observation_ids"]],
-        )
-        matched: dict[int, list[dict]] = {}
-        for m in ops["matches"]:
-            o = obs.get(m["observation_id"])
-            if o is not None:
-                matched.setdefault(m["pattern_id"], []).append(o)
-
-        diff = self._zero()
-        created = self._insert_new(ops["new_patterns"], obs, session_ids)
-        diff[Change.NEW] = len(created)
-
-        placeholders = ",".join("?" for _ in LIFECYCLE_STATUSES)
-        for row in self.conn.execute(
-            f"SELECT id, status, strength, reinforced_count, improvement_count, relapse_count, "
-            f"runs_since_last_issue, evidence_json FROM patterns WHERE status IN ({placeholders})",
-            list(LIFECYCLE_STATUSES),
-        ).fetchall():
-            if row["id"] in created:
-                continue
-            obs_for = matched.get(row["id"], [])
-            evidence, recurrence = self.reduce_evidence(obs_for)
-            state = {k: row[k] for k in ("status", "strength", "reinforced_count",
-                                         "improvement_count", "relapse_count", "runs_since_last_issue")}
-            state["last_change"] = None
-            new = self.pattern_transition(state, evidence, recurrence)
-            if new["last_change"] is None:
-                continue  # no lifecycle change → no write, not counted
-            sids = [o["session_id"] for o in obs_for]
-            self._update_pattern(row["id"], new,
-                                 json.dumps(self._merge_evidence(row["evidence_json"], sids)) if sids else None)
-            diff[new["last_change"]] += 1
-
-        self._score(ops["session_ratings"], max(session_ids))
-        return diff
+    
 
     def _load_obs_by_id(self, ids: list[int]) -> dict[int, dict]:
         uniq = sorted(set(ids))
@@ -254,7 +172,6 @@ class Consolidator:
                 (score_session_id, dimension, score),
             )
 
-    ### ── Fast-loop proposal + parsing (pure; §5 contract) ── ###
     @staticmethod
     def propose_ops(observations: list[dict], patterns: list[dict]) -> dict:
         """Ask Qwen to connect observations to patterns; returns a validated ops dict."""
@@ -368,7 +285,7 @@ class Consolidator:
             out[d] = min(100.0, max(0.0, r))
         return out
 
-    ### ── State machine (§5): pure, unit-tested per transition-table cell ── ###
+    # ── State machine: calculate status based on transition-table cell ── #
     @staticmethod
     def reduce_evidence(observations: list[dict]) -> tuple[str, bool]:
         """Reduce a pattern's matched observations to (dominant_evidence, recurrence).
@@ -407,18 +324,18 @@ class Consolidator:
             s["strength"] += boost * (1 - s["strength"])
             s["reinforced_count"] += 1
             s["runs_since_last_issue"] = 0
-            if status == Status.RESOLVED:
-                s["status"], s["last_change"] = Status.ACTIVE, Change.RELAPSED
+            s["status"] = Status.ACTIVE
+            if recurrence or status == Status.RESOLVED:
+                # The player flags a regression ("又回去啦"/"again"), or a weakness we'd recorded
+                # as fixed broke — a relapse, whatever the prior lifecycle state. Honoring the
+                # note's own recurrence language (not only our resolved/faded marks) is what
+                # catches self-reported regressions on a still-live weakness.
+                s["last_change"] = Change.RELAPSED
                 s["relapse_count"] += 1
             elif status == Status.FADED:
-                s["status"] = Status.ACTIVE
-                if recurrence:
-                    s["last_change"] = Change.RELAPSED
-                    s["relapse_count"] += 1
-                else:
-                    s["last_change"] = Change.REACTIVATED
-            else:  # active or resolving → active (a resolving stumble is a reinforce, not a relapse)
-                s["status"], s["last_change"] = Status.ACTIVE, Change.REINFORCED
+                s["last_change"] = Change.REACTIVATED  # dormant noise returned, no explicit regression
+            else:  # active/resolving, no recurrence → a live weakness reinforced
+                s["last_change"] = Change.REINFORCED
             return s
 
         # Every non-issue run is another run without a fresh fault.
@@ -484,6 +401,89 @@ class Consolidator:
     def _zero() -> dict:
         return {k: 0 for k in Consolidator._DIFF_KEYS}
 
+    def apply_ops(self, ops: dict, session_ids: list[int]) -> dict:
+        """Apply consolidation ops mechanically and return the diff counts (§5).
+
+        The model's `matches` route each observation's evidence to a pattern; code
+        reduces per-pattern evidence and runs `pattern_transition`. Patterns not
+        matched this run reduce to NEUTRAL (no signal → decay/hold). new_patterns are
+        created and excluded from the transition pass so a pattern never fades the run
+        it's born.
+        """
+        obs = self._load_obs_by_id(
+            [m["observation_id"] for m in ops["matches"]]
+            + [oid for np in ops["new_patterns"] for oid in np["observation_ids"]],
+        )
+        matched: dict[int, list[dict]] = {}
+        for m in ops["matches"]:
+            o = obs.get(m["observation_id"])
+            if o is not None:
+                matched.setdefault(m["pattern_id"], []).append(o)
+
+        diff = self._zero()
+        created = self._insert_new(ops["new_patterns"], obs, session_ids)
+        diff[Change.NEW] = len(created)
+
+        placeholders = ",".join("?" for _ in LIFECYCLE_STATUSES)
+        for row in self.conn.execute(
+            f"SELECT id, status, strength, reinforced_count, improvement_count, relapse_count, "
+            f"runs_since_last_issue, evidence_json FROM patterns WHERE status IN ({placeholders})",
+            list(LIFECYCLE_STATUSES),
+        ).fetchall():
+            if row["id"] in created:
+                continue
+            obs_for = matched.get(row["id"], [])
+            evidence, recurrence = self.reduce_evidence(obs_for)
+            state = {k: row[k] for k in ("status", "strength", "reinforced_count",
+                                         "improvement_count", "relapse_count", "runs_since_last_issue")}
+            state["last_change"] = None
+            new = self.pattern_transition(state, evidence, recurrence)
+            if new["last_change"] is None:
+                continue  # no lifecycle change → no write, not counted
+            sids = [o["session_id"] for o in obs_for]
+            self._update_pattern(row["id"], new,
+                                 json.dumps(self._merge_evidence(row["evidence_json"], sids)) if sids else None)
+            diff[new["last_change"]] += 1
+
+        self._score(ops["session_ratings"], max(session_ids))
+        return diff
+
+    def run_pattern(self) -> dict:
+        """Consolidate all sessions past the cursor into patterns + scores.
+
+        Returns {run_id, cursor_start, cursor_end, status, diff}. No new sessions →
+        a zero diff (no decay). LLM/parse failure → the run is logged 'failed', the
+        cursor and all patterns/scores are left untouched (safely retryable).
+        """
+        cursor_start = self._get_cursor(_FAST_CURSOR)
+        new_sessions = self.conn.execute(
+            "SELECT id, status FROM sessions WHERE id > ? ORDER BY id", (cursor_start,)
+        ).fetchall()
+        if not new_sessions:
+            return {"run_id": None, "cursor_start": cursor_start, "cursor_end": cursor_start,
+                    "status": "ok", "diff": self._zero()}
+
+        cursor_end = new_sessions[-1]["id"]
+        session_ids = [r["id"] for r in new_sessions if r["status"] == "ingested"]
+        if not session_ids:
+            # New sessions exist but all failed ingestion (no observations). Skip past them.
+            self._set_cursor(_FAST_CURSOR, cursor_end)
+            return {"run_id": None, "cursor_start": cursor_start, "cursor_end": cursor_end,
+                    "status": "ok", "diff": self._zero()}
+
+        observations = self._load_observations(session_ids)
+        patterns = self._load_patterns()
+        status, diff, run_id = self._reflect(
+            lambda: self.propose_ops(observations, patterns),
+            lambda ops: self.apply_ops(ops, session_ids),
+            lambda d, st, err: self._log_run("consolidation_runs", d, st, err,
+                                             cursor_start=cursor_start, cursor_end=cursor_end),
+        )
+        if status == "ok":
+            self._set_cursor(_FAST_CURSOR, cursor_end)
+        return {"run_id": run_id, "cursor_start": cursor_start, "cursor_end": cursor_end,
+                "status": status, "diff": diff if status == "ok" else self._zero()}
+
     ### ── Slow loop (§6): cluster ungrouped patterns into framework concepts ── ###
     def should_run_concepts(self) -> bool:
         """Trigger = OR(sessions since last concept run >= N, unclustered active >= MIN)."""
@@ -492,62 +492,6 @@ class Consolidator:
             "SELECT COUNT(*) AS n FROM patterns WHERE concept_id IS NULL AND status='active'"
         ).fetchone()["n"]
         return since >= config.CONCEPT_CADENCE_N or unclustered >= config.CONCEPT_UNCLUSTERED_MIN
-
-    def run_concepts(self) -> dict:
-        """Cluster currently-unclustered patterns into concepts docked to frameworks (§6).
-
-        Returns {run_id, status, diff:{assigned, created}}. No unclustered patterns →
-        a no-op (no LLM call). LLM/parse failure → logged 'failed', the concept graph and
-        cursor left untouched (retryable). Concept identity is preserved: existing concepts
-        are only added to, never rewritten (v1 = assign + new_concept; no merge/split).
-        """
-        unclustered = self._load_unclustered_patterns()
-        if not unclustered:
-            return {"run_id": None, "status": "ok", "diff": {"assigned": 0, "created": 0}}
-        concepts = self._load_concepts()
-        status, diff, run_id = self._reflect(
-            lambda: self.propose_concept_ops(unclustered, concepts),
-            lambda ops: self.apply_concept_ops(ops),
-            lambda d, st, err: self._log_run("concept_runs", d, st, err,
-                                             patterns_scanned=len(unclustered)),
-        )
-        if status == "ok":
-            self._set_cursor(_CONCEPT_CURSOR, self._max_session_id())
-            return {"run_id": run_id, "status": "ok", "diff": diff}
-        return {"run_id": run_id, "status": "failed", "diff": {"assigned": 0, "created": 0}}
-
-    def apply_concept_ops(self, ops: dict) -> dict:
-        """Apply concept ops mechanically (§6.2). new_concept creates + assigns members;
-        assign links a still-unclustered pattern to an existing concept (assignment is
-        sticky — a pattern already clustered is never moved). Touched concepts have their
-        noisy-OR strength + valence_state recomputed from members."""
-        touched: set[int] = set()
-        created = 0
-        for nc in ops["new_concept"]:
-            cid = self.conn.execute(
-                "INSERT INTO concepts (label, framework, last_change) VALUES (?, ?, ?)",
-                (nc["label"], nc["framework"], "new"),
-            ).lastrowid
-            for pid in nc["pattern_ids"]:
-                self.conn.execute(
-                    "UPDATE patterns SET concept_id=? WHERE id=? AND concept_id IS NULL", (cid, pid)
-                )
-            created += 1
-            touched.add(cid)
-
-        assigned = 0
-        for a in ops["assign"]:
-            cur = self.conn.execute(
-                "UPDATE patterns SET concept_id=? WHERE id=? AND concept_id IS NULL",
-                (a["concept_id"], a["pattern_id"]),
-            )
-            if cur.rowcount:
-                assigned += 1
-                touched.add(a["concept_id"])
-
-        for cid in touched:
-            self._recompute_concept(cid)
-        return {"assigned": assigned, "created": created}
 
     def _recompute_concept(self, concept_id: int) -> None:
         members = self.conn.execute(
@@ -578,7 +522,6 @@ class Consolidator:
         rows = self.conn.execute("SELECT id, label, framework FROM concepts ORDER BY id").fetchall()
         return [dict(r) for r in rows]
 
-    ### ── Slow-loop proposal + parsing (pure; §6.2 contract) ── ###
     @staticmethod
     def propose_concept_ops(patterns: list[dict], concepts: list[dict]) -> dict:
         """Ask Qwen to cluster unclustered patterns into framework concepts; validated ops."""
@@ -675,3 +618,59 @@ class Consolidator:
         if Status.RESOLVING in statuses:
             return "improving"
         return "consolidated"
+
+    def apply_concept_ops(self, ops: dict) -> dict:
+        """Apply concept ops mechanically (§6.2). new_concept creates + assigns members;
+        assign links a still-unclustered pattern to an existing concept (assignment is
+        sticky — a pattern already clustered is never moved). Touched concepts have their
+        noisy-OR strength + valence_state recomputed from members."""
+        touched: set[int] = set()
+        created = 0
+        for nc in ops["new_concept"]:
+            cid = self.conn.execute(
+                "INSERT INTO concepts (label, framework, last_change) VALUES (?, ?, ?)",
+                (nc["label"], nc["framework"], "new"),
+            ).lastrowid
+            for pid in nc["pattern_ids"]:
+                self.conn.execute(
+                    "UPDATE patterns SET concept_id=? WHERE id=? AND concept_id IS NULL", (cid, pid)
+                )
+            created += 1
+            touched.add(cid)
+
+        assigned = 0
+        for a in ops["assign"]:
+            cur = self.conn.execute(
+                "UPDATE patterns SET concept_id=? WHERE id=? AND concept_id IS NULL",
+                (a["concept_id"], a["pattern_id"]),
+            )
+            if cur.rowcount:
+                assigned += 1
+                touched.add(a["concept_id"])
+
+        for cid in touched:
+            self._recompute_concept(cid)
+        return {"assigned": assigned, "created": created}
+      
+    def run_concepts(self) -> dict:
+        """Cluster currently-unclustered patterns into concepts docked to frameworks (§6).
+
+        Returns {run_id, status, diff:{assigned, created}}. No unclustered patterns →
+        a no-op (no LLM call). LLM/parse failure → logged 'failed', the concept graph and
+        cursor left untouched (retryable). Concept identity is preserved: existing concepts
+        are only added to, never rewritten (v1 = assign + new_concept; no merge/split).
+        """
+        unclustered = self._load_unclustered_patterns()
+        if not unclustered:
+            return {"run_id": None, "status": "ok", "diff": {"assigned": 0, "created": 0}}
+        concepts = self._load_concepts()
+        status, diff, run_id = self._reflect(
+            lambda: self.propose_concept_ops(unclustered, concepts),
+            lambda ops: self.apply_concept_ops(ops),
+            lambda d, st, err: self._log_run("concept_runs", d, st, err,
+                                             patterns_scanned=len(unclustered)),
+        )
+        if status == "ok":
+            self._set_cursor(_CONCEPT_CURSOR, self._max_session_id())
+            return {"run_id": run_id, "status": "ok", "diff": diff}
+        return {"run_id": run_id, "status": "failed", "diff": {"assigned": 0, "created": 0}}
