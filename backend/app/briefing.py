@@ -10,13 +10,14 @@ import json
 import sqlite3
 
 from . import config, memory, qwen
+from .models import Status
 
 
 def assemble_context(conn: sqlite3.Connection) -> dict:
     """Build the bounded memory packet the briefing reasons over (no raw notes)."""
     patterns = memory.list_patterns(conn)  # active + resolved, strength desc
-    active = [p for p in patterns if p["status"] == "active"][: config.BRIEFING_TOP_PATTERNS]
-    resolved = [p for p in patterns if p["status"] == "resolved"]
+    active = [p for p in patterns if p["status"] == Status.ACTIVE][: config.BRIEFING_TOP_PATTERNS]
+    resolved = [p for p in patterns if p["status"] == Status.RESOLVED]
     scores = memory.get_scores(conn)
     deltas = memory.recent_score_deltas(conn)
     return {

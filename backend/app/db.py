@@ -4,8 +4,12 @@ import sqlite3
 from pathlib import Path
 
 from . import config
+from .models import Change
 
 SCHEMA_PATH = Path(__file__).resolve().parent / "schema.sql"
+
+# Pre-enum name for what is now Change.FADING; only legacy rows still carry it.
+_RETIRED_CHANGE_LABEL = "decayed"
 
 
 def connect() -> sqlite3.Connection:
@@ -66,13 +70,17 @@ def _add_missing_columns(conn: sqlite3.Connection, schema: str) -> None:
 
 def _migrate_data(conn: sqlite3.Connection) -> None:
     """Idempotent data migrations that schema-level reconciliation can't express."""
-    # 2026-07-07: rename 'decayed' state label to 'fading' everywhere.
-    conn.execute("UPDATE patterns SET last_change='fading' WHERE last_change='decayed'")
+    # 2026-07-07: rename the retired 'decayed' event label to Change.FADING everywhere.
+    conn.execute(
+        "UPDATE patterns SET last_change=? WHERE last_change=?",
+        (Change.FADING, _RETIRED_CHANGE_LABEL),
+    )
     # consolidation_runs.ops_json carries diff keys; patch {decayed: N} → {fading: N}.
-    for (run_id, ops) in conn.execute(
-        "SELECT id, ops_json FROM consolidation_runs WHERE ops_json LIKE '%decayed%'"
+    for run_id, ops in conn.execute(
+        "SELECT id, ops_json FROM consolidation_runs WHERE ops_json LIKE ?",
+        (f"%{_RETIRED_CHANGE_LABEL}%",),
     ):
-        updated = ops.replace('"decayed"', '"fading"')
+        updated = ops.replace(f'"{_RETIRED_CHANGE_LABEL}"', f'"{Change.FADING}"')
         conn.execute("UPDATE consolidation_runs SET ops_json=? WHERE id=?", (updated, run_id))
 
 

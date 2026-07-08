@@ -10,7 +10,7 @@ import json
 import sqlite3
 
 from . import config
-from .models import DIMENSIONS
+from .models import DIMENSIONS, LIFECYCLE_STATUSES, Change, Status
 
 
 def _pattern_tag(status: str, last_change: str | None, reinforced_count: int) -> str:
@@ -21,21 +21,21 @@ def _pattern_tag(status: str, last_change: str | None, reinforced_count: int) ->
     reinforced_count. 'relapsed'/'reactivated' render on an active pattern that just
     reopened; 'resolving' is shown when the latest run moved it forward ('improving').
     """
-    if status == "resolved":
-        return "resolved"
-    if status == "faded":
-        return "faded"
-    if status == "resolving":
-        return "resolving"
-    if last_change in ("relapsed", "reactivated", "fading", "new", "reinforced"):
+    if status == Status.RESOLVED:
+        return Status.RESOLVED
+    if status == Status.FADED:
+        return Status.FADED
+    if status == Status.RESOLVING:
+        return Status.RESOLVING
+    if last_change in (Change.RELAPSED, Change.REACTIVATED, Change.FADING, Change.NEW, Change.REINFORCED):
         return last_change
-    return "reinforced" if reinforced_count > 1 else "new"  # NULL last_change fallback
+    return Change.REINFORCED if reinforced_count > 1 else Change.NEW  # NULL last_change fallback
 
 
 def list_patterns(conn: sqlite3.Connection, include_faded: bool = False) -> list[dict]:
     """Scouting Report data: active/resolving/resolved by default (faded hidden), strength desc."""
-    statuses = (("active", "resolving", "faded", "resolved") if include_faded
-                else ("active", "resolving", "resolved"))
+    statuses = (LIFECYCLE_STATUSES if include_faded
+                else (Status.ACTIVE, Status.RESOLVING, Status.RESOLVED))
     placeholders = ",".join("?" for _ in statuses)
     rows = conn.execute(
         f"SELECT * FROM patterns WHERE status IN ({placeholders}) ORDER BY strength DESC, id DESC",
@@ -75,12 +75,12 @@ def current_focus(conn: sqlite3.Connection) -> str | None:
            FROM dimension_scores ds
            WHERE EXISTS (
                SELECT 1 FROM patterns p
-               WHERE p.dimension = ds.dimension AND p.status = 'active'
+               WHERE p.dimension = ds.dimension AND p.status = ?
                  AND p.strength >= ?
            )
            ORDER BY ds.score ASC, ds.dimension ASC
            LIMIT 1""",
-        (config.FOCUS_MIN_STRENGTH,),
+        (Status.ACTIVE, config.FOCUS_MIN_STRENGTH),
     ).fetchone()
     return row["dimension"] if row else None
 

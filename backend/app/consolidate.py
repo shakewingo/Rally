@@ -1,11 +1,16 @@
 """Consolidation: the memory core's reflection step (PLAN.md §4.1).
 
-The whole write flow lives here: one Qwen call PROPOSES ops (new/strengthen/resolve/
-ratings) via `propose_ops`, and `apply_ops` APPLIES the strength math mechanically —
-deterministic, debuggable, unit-testable with zero mocks. Cursor-based (nanobot
-.dream_cursor): each run consumes only sessions past meta['consolidation_cursor'].
-Failure never corrupts state — the run is logged 'failed', the cursor stays put,
-patterns/scores are untouched. (Reads of the resulting patterns/scores live in memory.py.)
+The whole write flow lives here, read top-down in execution order:
+
+    run_consolidation  → propose_ops → (state machine) → apply_ops
+
+One Qwen call PROPOSES ops (which observations connect to which patterns) via
+`propose_ops`; code derives each pattern's evidence and APPLIES the strength math
+mechanically in `apply_ops` — deterministic, debuggable, unit-testable with zero
+mocks. Cursor-based (nanobot .dream_cursor): each run consumes only sessions past
+meta['consolidation_cursor']. Failure never corrupts state — the run is logged
+'failed', the cursor stays put, patterns/scores are untouched. (Reads of the
+resulting patterns/scores live in memory.py.)
 """
 
 import json
@@ -13,11 +18,109 @@ import re
 import sqlite3
 
 from . import config, qwen
-from .models import DIMENSIONS, STROKES
+from .models import DIMENSIONS, LIFECYCLE_STATUSES, STROKES, Change, Evidence, Status
 
 
 class ConsolidationError(ValueError):
     """Raised when the model's consolidation output can't be parsed into ops."""
+
+
+# ── Orchestration — cursor-based run over sessions past the cursor ────────────
+
+def run_consolidation(conn: sqlite3.Connection) -> dict:
+    """Consolidate all sessions past the cursor into patterns + scores.
+
+    Returns {run_id, cursor_start, cursor_end, status, diff}. No new sessions →
+    a zero diff (no decay). LLM/parse failure → the run is logged 'failed', the
+    cursor and all patterns/scores are left untouched (safely retryable).
+    """
+    cursor_start = _get_cursor(conn)
+    new_sessions = conn.execute(
+        "SELECT id, status FROM sessions WHERE id > ? ORDER BY id", (cursor_start,)
+    ).fetchall()
+    if not new_sessions:
+        return {"run_id": None, "cursor_start": cursor_start, "cursor_end": cursor_start,
+                "status": "ok", "diff": _zero()}
+
+    cursor_end = new_sessions[-1]["id"]
+    session_ids = [r["id"] for r in new_sessions if r["status"] == "ingested"]
+    if not session_ids:
+        # New sessions exist but all failed ingestion (no observations). Skip past them.
+        _set_cursor(conn, cursor_end)
+        return {"run_id": None, "cursor_start": cursor_start, "cursor_end": cursor_end,
+                "status": "ok", "diff": _zero()}
+
+    observations = _load_observations(conn, session_ids)
+    patterns = _load_patterns(conn)
+    try:
+        ops = propose_ops(observations, patterns)
+    except Exception as e:  # LLM/parse failure — never corrupt memory
+        run_id = _log_run(conn, cursor_start, cursor_end, {}, status="failed", error=str(e))
+        return {"run_id": run_id, "cursor_start": cursor_start, "cursor_end": cursor_end,
+                "status": "failed", "diff": _zero()}
+
+    diff = apply_ops(conn, ops, session_ids)
+    run_id = _log_run(conn, cursor_start, cursor_end, diff, status="ok")
+    _set_cursor(conn, cursor_end)
+    return {"run_id": run_id, "cursor_start": cursor_start, "cursor_end": cursor_end,
+            "status": "ok", "diff": diff}
+
+
+def _get_cursor(conn) -> int:
+    row = conn.execute("SELECT value FROM meta WHERE key='consolidation_cursor'").fetchone()
+    return int(row["value"]) if row else 0
+
+
+def _set_cursor(conn, value: int) -> None:
+    conn.execute(
+        "INSERT INTO meta (key, value) VALUES ('consolidation_cursor', ?) "
+        "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        (str(value),),
+    )
+
+
+def _load_observations(conn, session_ids) -> list[dict]:
+    placeholders = ",".join("?" for _ in session_ids)
+    rows = conn.execute(
+        f"SELECT id, session_id, stroke, situation, outcome, error_pattern, "
+        f"evidence_type, recurrence_marker, intensity "
+        f"FROM observations WHERE session_id IN ({placeholders}) ORDER BY session_id, id",
+        session_ids,
+    ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def _load_patterns(conn) -> list[dict]:
+    # All lifecycle states are shown so the model can match an issue back onto a
+    # resolved/faded pattern — that match is what the state machine turns into a relapse.
+    placeholders = ",".join("?" for _ in LIFECYCLE_STATUSES)
+    rows = conn.execute(
+        f"SELECT id, statement, dimension, strength, status FROM patterns "
+        f"WHERE status IN ({placeholders}) ORDER BY id",
+        list(LIFECYCLE_STATUSES),
+    ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def _log_run(conn, cursor_start, cursor_end, ops_applied, status="ok", error=None) -> int:
+    cur = conn.execute(
+        "INSERT INTO consolidation_runs (cursor_start, cursor_end, ops_json, status, error) "
+        "VALUES (?, ?, ?, ?, ?)",
+        (cursor_start, cursor_end, json.dumps(ops_applied), status, error),
+    )
+    return cur.lastrowid
+
+
+# ── Propose — one Qwen call links observations to patterns (§5 contract) ──────
+
+def propose_ops(observations: list[dict], patterns: list[dict]) -> dict:
+    """Ask Qwen to connect observations to patterns; returns a validated ops dict."""
+    reply = qwen.chat(
+        qwen.render_prompt("consolidation_user.jinja", observations=observations, patterns=patterns),
+        system=qwen.render_prompt("consolidation_system.jinja"),
+        model=config.QWEN_CHAT_MODEL,
+    )
+    return parse_ops(reply, {p["id"] for p in patterns}, {o["id"] for o in observations})
 
 
 def parse_ops(raw: str, known_pattern_ids: set[int], known_obs_ids: set[int]) -> dict:
@@ -134,20 +237,21 @@ def _clean_ratings(value: object) -> dict:
 # ── State machine (§5) — pure, unit-tested per transition-table cell ──────────
 
 def reduce_evidence(observations: list[dict]) -> tuple[str, bool]:
-    """Reduce a pattern's matched observations to (dominant_type, recurrence).
+    """Reduce a pattern's matched observations to (dominant_evidence, recurrence).
 
     Only VALENCED evidence moves a pattern's status — priority issue > improvement
-    > reminder (§5.2), a fault this run dominates. 'neutral' carries no signal about
-    a weakness, so it is ignored: a pattern whose only mentions this run are neutral
-    is treated as 'absent' and decays like any untouched pattern. This keeps neutral
-    noise from pinning a weakness alive. Empty → ('absent', False).
+    > reminder (§5.2), a real fault this run dominates. `Evidence.NEUTRAL` is the
+    no-signal outcome: it says nothing about a weakness, so a pattern whose only
+    mentions this run are neutral — like one not mentioned at all — reduces to
+    NEUTRAL and decays as untouched. This keeps neutral noise from pinning a
+    weakness alive. Empty → (Evidence.NEUTRAL, False).
     """
     types = {o["evidence_type"] for o in observations}
     recurrence = any(o.get("recurrence_marker") for o in observations)
-    for t in ("issue", "improvement", "reminder"):
+    for t in (Evidence.ISSUE, Evidence.IMPROVEMENT, Evidence.REMINDER):
         if t in types:
             return (t, recurrence)
-    return ("absent", False)
+    return (Evidence.NEUTRAL, False)
 
 
 def pattern_transition(state: dict, evidence: str, recurrence: bool) -> dict:
@@ -157,96 +261,87 @@ def pattern_transition(state: dict, evidence: str, recurrence: bool) -> dict:
     improvement_count, relapse_count, runs_since_last_issue, last_change). A
     last_change of None means "no lifecycle change this run" (the caller skips
     the DB write). Gating signal is `issue`; `reminder` sustains without boosting;
-    a long reminder/neutral-only streak (>= M) starts a gentle decay.
+    `neutral` (no signal — a neutral mention or an unmentioned pattern) lets an
+    active pattern decay, and a long reminder/neutral streak (>= M) starts a
+    gentle decay.
     """
     s = dict(state)
     status = s["status"]
-    if evidence == "neutral":
-        evidence = "absent"  # neutral is a non-signal (§5.2) — treat as unmentioned
     boost, decay, floor = config.STRENGTHEN_BOOST, config.DECAY_FACTOR, config.FADE_FLOOR
 
-    if evidence == "issue":
+    if evidence == Evidence.ISSUE:
         s["strength"] += boost * (1 - s["strength"])
         s["reinforced_count"] += 1
         s["runs_since_last_issue"] = 0
-        if status == "resolved":
-            s["status"], s["last_change"] = "active", "relapsed"
+        if status == Status.RESOLVED:
+            s["status"], s["last_change"] = Status.ACTIVE, Change.RELAPSED
             s["relapse_count"] += 1
-        elif status == "faded":
-            s["status"] = "active"
+        elif status == Status.FADED:
+            s["status"] = Status.ACTIVE
             if recurrence:
-                s["last_change"] = "relapsed"
+                s["last_change"] = Change.RELAPSED
                 s["relapse_count"] += 1
             else:
-                s["last_change"] = "reactivated"
+                s["last_change"] = Change.REACTIVATED
         else:  # active or resolving → active (a resolving stumble is a reinforce, not a relapse)
-            s["status"], s["last_change"] = "active", "reinforced"
+            s["status"], s["last_change"] = Status.ACTIVE, Change.REINFORCED
         return s
 
     # Every non-issue run is another run without a fresh fault.
     s["runs_since_last_issue"] += 1
     since = s["runs_since_last_issue"]
 
-    if evidence == "improvement":
-        if status == "resolved":
+    if evidence == Evidence.IMPROVEMENT:
+        if status == Status.RESOLVED:
             s["last_change"] = None  # already fixed; extra confirmation, no change
             return s
         s["improvement_count"] += 1
         if s["improvement_count"] >= config.RESOLVE_IMPROVEMENTS_K and since >= config.RESOLVE_SILENT_RUNS_S:
-            s["status"], s["last_change"] = "resolved", "resolved"
+            s["status"], s["last_change"] = Status.RESOLVED, Change.RESOLVED
         else:
-            s["status"], s["last_change"] = "resolving", "improving"
+            s["status"], s["last_change"] = Status.RESOLVING, Change.IMPROVING
         return s
 
-    if evidence == "reminder":
-        if status == "resolved":
+    if evidence == Evidence.REMINDER:
+        if status == Status.RESOLVED:
             s["last_change"] = None  # maintenance mention on a fixed thing
             return s
-        if status == "faded":  # a reminder revives a dormant concern
-            s["status"] = "active"
+        if status == Status.FADED:  # a reminder revives a dormant concern
+            s["status"] = Status.ACTIVE
             s["strength"] = max(s["strength"], config.NEW_PATTERN_STRENGTH)
-            s["last_change"] = "reactivated"
+            s["last_change"] = Change.REACTIVATED
             return s
         # active or resolving
         if since >= config.REMINDER_ONLY_DECAY_M:  # only reminders for a while → automatic
             s["strength"] *= decay
             s["status"], s["last_change"] = (
-                ("faded", "faded") if s["strength"] < floor else (status, "fading")
+                (Status.FADED, Change.FADED) if s["strength"] < floor else (status, Change.FADING)
             )
-        elif status == "active":
+        elif status == Status.ACTIVE:
             s["reinforced_count"] += 1  # a reminder is a revisit, not a strength boost
-            s["last_change"] = "reinforced"
+            s["last_change"] = Change.REINFORCED
         else:  # resolving held
             s["last_change"] = None
         return s
 
-    # evidence == "absent" (incl. neutral): pattern not mentioned with a real signal
-    if status == "resolving" and s["improvement_count"] >= config.RESOLVE_IMPROVEMENTS_K \
+    # evidence == Evidence.NEUTRAL: no signal (a neutral mention, or not mentioned)
+    if status == Status.RESOLVING and s["improvement_count"] >= config.RESOLVE_IMPROVEMENTS_K \
             and since >= config.RESOLVE_SILENT_RUNS_S:
-        s["status"], s["last_change"] = "resolved", "resolved"
+        s["status"], s["last_change"] = Status.RESOLVED, Change.RESOLVED
         return s
-    if status in ("active", "resolving"):
+    if status in (Status.ACTIVE, Status.RESOLVING):
         s["strength"] *= decay
         s["status"], s["last_change"] = (
-            ("faded", "faded") if s["strength"] < floor else (status, "fading")
+            (Status.FADED, Change.FADED) if s["strength"] < floor else (status, Change.FADING)
         )
         return s
     s["last_change"] = None  # resolved / faded untouched → no decay, no change
     return s
 
 
-def propose_ops(observations: list[dict], patterns: list[dict]) -> dict:
-    """Ask Qwen to connect observations to patterns; returns a validated ops dict."""
-    reply = qwen.chat(
-        qwen.render_prompt("consolidation_user.jinja", observations=observations, patterns=patterns),
-        system=qwen.render_prompt("consolidation_system.jinja"),
-        model=config.QWEN_CHAT_MODEL,
-    )
-    return parse_ops(reply, {p["id"] for p in patterns}, {o["id"] for o in observations})
+# ── Apply (§5) — mechanical strength math + DB writes ─────────────────────────
 
-
-_DIFF_KEYS = ("new", "reinforced", "improving", "resolved",
-              "relapsed", "reactivated", "fading", "faded")
+_DIFF_KEYS = tuple(Change)  # every last_change event doubles as a diff-count key
 
 
 def apply_ops(conn: sqlite3.Connection, ops: dict, session_ids: list[int]) -> dict:
@@ -254,8 +349,9 @@ def apply_ops(conn: sqlite3.Connection, ops: dict, session_ids: list[int]) -> di
 
     The model's `matches` route each observation's evidence to a pattern; code
     reduces per-pattern evidence and runs `pattern_transition`. Patterns not
-    matched this run get 'absent' evidence (decay/hold). new_patterns are created
-    and excluded from the transition pass so a pattern never fades the run it's born.
+    matched this run reduce to NEUTRAL (no signal → decay/hold). new_patterns are
+    created and excluded from the transition pass so a pattern never fades the run
+    it's born.
 
     Args:
         conn: request-scoped SQLite connection.
@@ -264,7 +360,7 @@ def apply_ops(conn: sqlite3.Connection, ops: dict, session_ids: list[int]) -> di
             and a new pattern with no observation_ids falls back to them as evidence.
 
     Returns:
-        dict of counts keyed by _DIFF_KEYS.
+        dict of counts keyed by the `Change` events.
     """
     obs = _load_obs_by_id(
         conn,
@@ -279,12 +375,13 @@ def apply_ops(conn: sqlite3.Connection, ops: dict, session_ids: list[int]) -> di
 
     diff = _zero()
     created = _insert_new(conn, ops["new_patterns"], obs, session_ids)
-    diff["new"] = len(created)
+    diff[Change.NEW] = len(created)
 
+    placeholders = ",".join("?" for _ in LIFECYCLE_STATUSES)
     for row in conn.execute(
-        "SELECT id, status, strength, reinforced_count, improvement_count, relapse_count, "
-        "runs_since_last_issue, evidence_json FROM patterns "
-        "WHERE status IN ('active','resolving','resolved','faded')"
+        f"SELECT id, status, strength, reinforced_count, improvement_count, relapse_count, "
+        f"runs_since_last_issue, evidence_json FROM patterns WHERE status IN ({placeholders})",
+        list(LIFECYCLE_STATUSES),
     ).fetchall():
         if row["id"] in created:
             continue
@@ -332,8 +429,9 @@ def _insert_new(conn, items, obs, session_ids) -> set[int]:
         cur = conn.execute(
             """INSERT INTO patterns (statement, dimension, strength, reinforced_count,
                evidence_json, status, last_change)
-               VALUES (?, ?, ?, 1, ?, 'active', 'new')""",
-            (item["statement"], item["dimension"], config.NEW_PATTERN_STRENGTH, json.dumps(sids)),
+               VALUES (?, ?, ?, 1, ?, ?, ?)""",
+            (item["statement"], item["dimension"], config.NEW_PATTERN_STRENGTH,
+             json.dumps(sids), Status.ACTIVE, Change.NEW),
         )
         created.add(cur.lastrowid)
     return created
@@ -380,85 +478,3 @@ def _merge_evidence(evidence_json, session_ids) -> list[int]:
 
 def _zero() -> dict:
     return {k: 0 for k in _DIFF_KEYS}
-
-
-def run_consolidation(conn: sqlite3.Connection) -> dict:
-    """Consolidate all sessions past the cursor into patterns + scores.
-
-    Returns {run_id, cursor_start, cursor_end, status, diff}. No new sessions →
-    a zero diff (no decay). LLM/parse failure → the run is logged 'failed', the
-    cursor and all patterns/scores are left untouched (safely retryable).
-    """
-    cursor_start = _get_cursor(conn)
-    new_sessions = conn.execute(
-        "SELECT id, status FROM sessions WHERE id > ? ORDER BY id", (cursor_start,)
-    ).fetchall()
-    if not new_sessions:
-        return {"run_id": None, "cursor_start": cursor_start, "cursor_end": cursor_start,
-                "status": "ok", "diff": _zero()}
-
-    cursor_end = new_sessions[-1]["id"]
-    session_ids = [r["id"] for r in new_sessions if r["status"] == "ingested"]
-    if not session_ids:
-        # New sessions exist but all failed ingestion (no observations). Skip past them.
-        _set_cursor(conn, cursor_end)
-        return {"run_id": None, "cursor_start": cursor_start, "cursor_end": cursor_end,
-                "status": "ok", "diff": _zero()}
-
-    observations = _load_observations(conn, session_ids)
-    patterns = _load_patterns(conn)
-    try:
-        ops = propose_ops(observations, patterns)
-    except Exception as e:  # LLM/parse failure — never corrupt memory
-        run_id = _log_run(conn, cursor_start, cursor_end, {}, status="failed", error=str(e))
-        return {"run_id": run_id, "cursor_start": cursor_start, "cursor_end": cursor_end,
-                "status": "failed", "diff": _zero()}
-
-    diff = apply_ops(conn, ops, session_ids)
-    run_id = _log_run(conn, cursor_start, cursor_end, diff, status="ok")
-    _set_cursor(conn, cursor_end)
-    return {"run_id": run_id, "cursor_start": cursor_start, "cursor_end": cursor_end,
-            "status": "ok", "diff": diff}
-
-
-def _get_cursor(conn) -> int:
-    row = conn.execute("SELECT value FROM meta WHERE key='consolidation_cursor'").fetchone()
-    return int(row["value"]) if row else 0
-
-
-def _set_cursor(conn, value: int) -> None:
-    conn.execute(
-        "INSERT INTO meta (key, value) VALUES ('consolidation_cursor', ?) "
-        "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-        (str(value),),
-    )
-
-
-def _load_observations(conn, session_ids) -> list[dict]:
-    placeholders = ",".join("?" for _ in session_ids)
-    rows = conn.execute(
-        f"SELECT id, session_id, stroke, situation, outcome, error_pattern, "
-        f"evidence_type, recurrence_marker, intensity "
-        f"FROM observations WHERE session_id IN ({placeholders}) ORDER BY session_id, id",
-        session_ids,
-    ).fetchall()
-    return [dict(r) for r in rows]
-
-
-def _load_patterns(conn) -> list[dict]:
-    # All lifecycle states are shown so the model can match an issue back onto a
-    # resolved/faded pattern — that match is what the state machine turns into a relapse.
-    rows = conn.execute(
-        "SELECT id, statement, dimension, strength, status FROM patterns "
-        "WHERE status IN ('active','resolving','resolved','faded') ORDER BY id"
-    ).fetchall()
-    return [dict(r) for r in rows]
-
-
-def _log_run(conn, cursor_start, cursor_end, ops_applied, status="ok", error=None) -> int:
-    cur = conn.execute(
-        "INSERT INTO consolidation_runs (cursor_start, cursor_end, ops_json, status, error) "
-        "VALUES (?, ?, ?, ?, ?)",
-        (cursor_start, cursor_end, json.dumps(ops_applied), status, error),
-    )
-    return cur.lastrowid

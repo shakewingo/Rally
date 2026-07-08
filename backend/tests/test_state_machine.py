@@ -41,13 +41,14 @@ def test_reduce_recurrence_is_any():
     assert reduce_evidence([_obs("issue"), _obs("issue", recurrence=True)])[1] is True
 
 
-def test_reduce_empty_is_absent():
-    assert reduce_evidence([]) == ("absent", False)
+def test_reduce_empty_is_neutral():
+    # an unmentioned pattern reduces to the no-signal token, neutral
+    assert reduce_evidence([]) == ("neutral", False)
 
 
-def test_reduce_neutral_only_is_absent():
-    # neutral carries no signal about a weakness → treated as unmentioned
-    assert reduce_evidence([_obs("neutral"), _obs("neutral")]) == ("absent", False)
+def test_reduce_neutral_only_stays_neutral():
+    # neutral carries no signal about a weakness → the no-signal outcome
+    assert reduce_evidence([_obs("neutral"), _obs("neutral")]) == ("neutral", False)
 
 
 def test_reduce_neutral_ignored_when_valenced_present():
@@ -123,8 +124,8 @@ def test_reminder_only_streak_starts_fading():
     assert r["strength"] == pytest.approx(0.425)
 
 
-def test_neutral_is_non_signal_decays_like_absent():
-    # neutral == absent: no boost, no reinforced bump — the pattern decays as untouched
+def test_neutral_is_non_signal_decays_active():
+    # neutral is the no-signal token: no boost, no reinforced bump — decays as untouched
     r = pattern_transition(_state("active", 0.5, since=0), "neutral", False)
     assert r["reinforced_count"] == 1
     assert r["last_change"] == "fading"
@@ -141,34 +142,29 @@ def test_reminder_reactivates_faded():
     assert r["strength"] >= config.FADE_FLOOR           # lifted so it doesn't instantly re-fade
 
 
-# ── absent column ────────────────────────────────────────────────────────────
+# ── no-signal column (neutral: a neutral-only mention or an unmentioned pattern) ─
 
-def test_absent_decays_active():
-    r = pattern_transition(_state("active", 0.5), "absent", False)
-    assert r["last_change"] == "fading" and r["strength"] == pytest.approx(0.425)
-
-
-def test_absent_crosses_floor_to_faded():
-    r = pattern_transition(_state("active", 0.28), "absent", False)
+def test_neutral_crosses_floor_to_faded():
+    r = pattern_transition(_state("active", 0.28), "neutral", False)
     assert r["status"] == "faded" and r["last_change"] == "faded"
 
 
-def test_absent_on_resolved_is_noop():
-    r = pattern_transition(_state("resolved", 0.4), "absent", False)
+def test_neutral_on_resolved_is_noop():
+    r = pattern_transition(_state("resolved", 0.4), "neutral", False)
     assert r["last_change"] is None and r["strength"] == pytest.approx(0.4)
 
 
-def test_absent_resolving_confirms_resolved_after_silence():
+def test_neutral_resolving_confirms_resolved_after_silence():
     r = pattern_transition(_state("resolving", 0.5, improvement=config.RESOLVE_IMPROVEMENTS_K,
-                                  since=config.RESOLVE_SILENT_RUNS_S - 1), "absent", False)
+                                  since=config.RESOLVE_SILENT_RUNS_S - 1), "neutral", False)
     assert r["status"] == "resolved" and r["last_change"] == "resolved"
 
 
 def test_never_reinforced_fades_in_five_runs():
-    # PLAN demo number preserved: 0.5 decays to <0.25 after 5 absent runs.
+    # PLAN demo number preserved: 0.5 decays to <0.25 after 5 no-signal runs.
     s = _state("active", config.NEW_PATTERN_STRENGTH)
     for _ in range(4):
-        s = pattern_transition(s, "absent", False)
+        s = pattern_transition(s, "neutral", False)
         assert s["status"] == "active"
-    s = pattern_transition(s, "absent", False)
+    s = pattern_transition(s, "neutral", False)
     assert s["status"] == "faded"

@@ -1,4 +1,12 @@
-"""Core data shapes shared across ingestion, memory, and the API."""
+"""Core data shapes shared across ingestion, memory, and the API.
+
+The three closed vocabularies that drive the memory state machine live here as
+`StrEnum`s so every module references one canonical definition instead of loose
+string literals (a typo becomes an AttributeError). Members ARE strings, so they
+drop straight into SQL params, dict keys, JSON, and `== "active"` comparisons.
+"""
+
+from enum import StrEnum
 
 from pydantic import BaseModel, field_validator
 
@@ -6,12 +14,51 @@ from pydantic import BaseModel, field_validator
 DIMENSIONS = ("forehand", "backhand", "slice", "volley", "serve", "competition")
 STROKES = DIMENSIONS + ("general",)
 
-# Valence of a single observation (§3): what KIND of evidence a note line is.
-EVIDENCE_TYPES = ("issue", "improvement", "reminder", "neutral")
 INTENSITIES = ("low", "high")
 
-# Durable pattern lifecycle (§5.1). 'resolving' = accumulating improvement, not yet fixed.
-STATUSES = ("active", "resolving", "resolved", "faded")
+
+class Evidence(StrEnum):
+    """Valence of a single observation (§3): what kind of evidence a note line is.
+
+    Also the state machine's input vocabulary — `reduce_evidence` collapses a
+    pattern's mentions this run to one member. `NEUTRAL` is the no-signal token:
+    an observation that says nothing about a weakness, and equally the reduction
+    of a pattern that was unmentioned this run (both decay like an untouched one).
+    """
+
+    ISSUE = "issue"
+    IMPROVEMENT = "improvement"
+    REMINDER = "reminder"
+    NEUTRAL = "neutral"
+
+
+class Status(StrEnum):
+    """Durable pattern lifecycle (§5.1)."""
+
+    ACTIVE = "active"
+    RESOLVING = "resolving"
+    RESOLVED = "resolved"
+    FADED = "faded"
+
+
+class Change(StrEnum):
+    """A pattern's per-run lifecycle event (§5.1) — stamped on `last_change`,
+    doubles as the key set of the consolidation diff counts."""
+
+    NEW = "new"
+    REINFORCED = "reinforced"
+    IMPROVING = "improving"
+    RESOLVED = "resolved"
+    RELAPSED = "relapsed"
+    REACTIVATED = "reactivated"
+    FADING = "fading"
+    FADED = "faded"
+
+
+# The valid observation evidence types (the model validator coerces to these).
+EVIDENCE_TYPES = tuple(Evidence)
+# Every lifecycle state — the set shown to the model and scanned by consolidation.
+LIFECYCLE_STATUSES = tuple(Status)
 
 
 class Observation(BaseModel):
