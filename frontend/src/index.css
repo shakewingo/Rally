@@ -29,13 +29,46 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-/* --- primitives --- */
+/* ── Typography scale ────────────────────────────────────────────────
+   5 explicit sizes, each with a clear role. No ad-hoc text-[13.5px] etc. */
+
+.display {          /* app title, hero metrics */
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.02em;
+}
+.heading {          /* card titles */
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+.body {             /* briefing text, journal notes, pattern statements */
+  font-size: 14px;
+  line-height: 1.65;
+}
+.caption {          /* card subtitles, observation lines, framework labels */
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.micro {            /* eyebrows, hops, badges, chips, radar labels — all mono */
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+/* ── Shared components ─────────────────────────────────────────────── */
+
 .card {
   background: var(--card);
   border: 1px solid var(--line);
   border-radius: 16px;
   box-shadow: 0 1px 2px rgba(60, 50, 35, 0.03), 0 8px 24px -18px rgba(60, 50, 35, 0.18);
 }
+
+/* Section eyebrow — all-caps mono label above a card group. */
 .eyebrow {
   font-family: var(--font-mono);
   font-weight: 600;
@@ -44,8 +77,9 @@ body {
   text-transform: uppercase;
   color: var(--muted);
 }
-.mono { font-family: var(--font-mono); }
-/* Pipeline-hop chip — names a card's step in raw log → pattern → concept → framework. */
+
+/* Card subtitle — mono label inside a card header, naming the pipeline step.
+   Kept for backward compatibility but should be phased out in user-facing UI. */
 .hop {
   font-family: var(--font-mono);
   font-weight: 600;
@@ -54,21 +88,54 @@ body {
   color: var(--faint);
 }
 
-/* --- staggered page-load reveal --- */
+/* Mono data chip — unified size for badges, tags, diff chips, counts. */
+.chip {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+/* ── Accent bar — small colored bar above a card title ─────────────── */
+
+.accent-bar {
+  width: 28px;
+  height: 3px;
+  border-radius: 2px;
+}
+
+/* ── Animations ────────────────────────────────────────────────────── */
+
 @keyframes rise {
   from { opacity: 0; transform: translateY(10px); }
   to   { opacity: 1; transform: none; }
 }
 .rise { animation: rise 0.55s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
+
 @keyframes grow-bar { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 .grow-bar { transform-origin: left; animation: grow-bar 0.8s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
+
 @keyframes draw { from { opacity: 0; } to { opacity: 1; } }
 .radar-draw { animation: draw 1s ease-out 0.2s both; }
 
 .radar-label {
   font-family: var(--font-mono);
-  font-size: 9.5px;
+  font-size: 10px;
   font-weight: 500;
   letter-spacing: 0.04em;
   fill: var(--muted);
+}
+
+/* ── Diff banner toast ─────────────────────────────────────────────── */
+
+.diff-banner {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--green);
+  background: #edf4ee;
+  border: 1px solid #d9e7dd;
+  border-radius: 10px;
+  padding: 10px 16px;
+  text-align: center;
 }

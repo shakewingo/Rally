@@ -4,7 +4,7 @@ import { DIFF_ORDER, TAG_STYLE, dimLabel } from '../types'
 function DiffTags({ c }: { c: Consolidation }) {
   const shown = DIFF_ORDER.filter((k) => c[k] > 0)
   if (shown.length === 0) {
-    return <span className="mono text-[10.5px]" style={{ color: 'var(--faint)' }}>no memory change</span>
+    return <span className="chip" style={{ color: 'var(--faint)', fontWeight: 500 }}>no memory change</span>
   }
   return (
     <div className="flex flex-wrap gap-1.5">
@@ -13,8 +13,8 @@ function DiffTags({ c }: { c: Consolidation }) {
         return (
           <span
             key={k}
-            className="mono"
-            style={{ fontSize: 10.5, fontWeight: 600, color: t.ink, background: t.bg, padding: '2px 7px', borderRadius: 5 }}
+            className="chip"
+            style={{ color: t.ink, background: t.bg, padding: '2px 7px', borderRadius: 5 }}
           >
             {c[k]} {t.label}
           </span>
@@ -31,9 +31,9 @@ function ObservationLine({ o }: { o: Observation }) {
     o.error_pattern && `error: ${o.error_pattern}`,
   ].filter(Boolean)
   return (
-    <li className="text-[12px] leading-snug" style={{ color: '#5c554b' }}>
+    <li className="caption leading-snug" style={{ color: '#5c554b' }}>
       {o.source_ref && (
-        <span className="mono" style={{ color: 'var(--faint)', marginRight: 6 }}>
+        <span className="chip" style={{ color: 'var(--faint)', fontWeight: 500, marginRight: 6 }}>
           {o.source_ref}
         </span>
       )}
@@ -65,13 +65,13 @@ function JournalEntry({ s }: { s: Session }) {
         style={{ background: 'var(--green)', boxShadow: '0 0 0 3px var(--card)' }}
       />
       <div className="flex items-center justify-between gap-2">
-        <time className="mono text-[11px]" style={{ color: 'var(--faint)' }}>
+        <time className="chip" style={{ color: 'var(--faint)', fontWeight: 500 }}>
           {s.played_at ?? s.created_at.slice(0, 10)}
         </time>
         {s.status === 'failed' && (
           <span
-            className="mono"
-            style={{ fontSize: 10, color: '#9a8757', background: '#f4efe2', padding: '2px 7px', borderRadius: 5 }}
+            className="chip"
+            style={{ color: '#9a8757', background: '#f4efe2', padding: '2px 7px', borderRadius: 5 }}
           >
             saved · analysis pending
           </span>
@@ -86,7 +86,7 @@ function JournalEntry({ s }: { s: Session }) {
           style={{ width: 200, height: 112, objectFit: 'cover', background: '#000' }}
         />
       ) : (
-        <p className="text-[13px] leading-relaxed mt-1 whitespace-pre-wrap" style={{ color: '#5c554b' }}>
+        <p className="body leading-relaxed mt-1 whitespace-pre-wrap" style={{ color: '#5c554b' }}>
           {s.raw_note}
         </p>
       )}
@@ -101,9 +101,8 @@ export default function Journal({ sessions }: { sessions: Session[] }) {
     <div className="card p-6 rise flex flex-col lg:h-full lg:min-h-0" style={{ animationDelay: '320ms' }}>
       <div className="flex items-baseline justify-between gap-3 shrink-0">
         <div>
-          <div className="hop">log → pattern</div>
-          <h2 className="text-[15px] font-bold mt-1">Journal</h2>
-          <p className="text-xs mt-0.5" style={{ color: 'var(--muted)' }}>each session, and the patterns it moved</p>
+          <h2 className="heading">Journal</h2>
+          <p className="caption mt-0.5">your notes, and what Rally noticed each time</p>
         </div>
         {sessions.length > 0 && (
           <div className="eyebrow shrink-0">
@@ -114,7 +113,7 @@ export default function Journal({ sessions }: { sessions: Session[] }) {
 
       <div className="mt-5 flex-1 lg:min-h-0 overflow-y-auto pr-1 -mr-2">
         {sessions.length === 0 ? (
-          <p className="text-[13px]" style={{ color: 'var(--faint)' }}>
+          <p className="caption">
             No sessions yet — log your first one to start the record.
           </p>
         ) : (

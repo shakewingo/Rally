@@ -49,10 +49,10 @@ function Radar({ dims }: { dims: Dim[] }) {
         return (
           <text key={name} x={x} y={y} textAnchor="middle" dominantBaseline="middle">
             <tspan x={x} dy="-0.5em" className="radar-label">{dimLabel(name)}</tspan>
-            <tspan x={x} dy="1.1em" className="mono" style={{ fontSize: 9, fill: 'var(--ink)' }}>
+            <tspan x={x} dy="1.1em" className="radar-label" style={{ color: 'var(--ink)', letterSpacing: 0 }}>
               {(d?.score ?? 0).toFixed(0)}
             </tspan>
-            <tspan dx="3" className="mono" style={{ fontSize: 9, fontWeight: 600, fill: deltaColor(d?.delta ?? 0) }}>
+            <tspan dx="3" className="radar-label" style={{ fontWeight: 600, color: deltaColor(d?.delta ?? 0), letterSpacing: 0 }}>
               {deltaStr(d?.delta ?? 0)}
             </tspan>
           </text>
@@ -81,17 +81,11 @@ function Ring({ value, size = 58, stroke = 6, color = 'var(--green)', label }: {
         />
       </svg>
       <div className="absolute inset-0 flex flex-col items-center justify-center">
-        <span className="text-[15px] font-bold leading-none">{Math.round(value)}</span>
-        {label && <span className="eyebrow mt-[3px]" style={{ fontSize: 7 }}>{label}</span>}
+        <span className="display" style={{ fontSize: 18 }}>{Math.round(value)}</span>
+        {label && <span className="eyebrow mt-[3px]">{label}</span>}
       </div>
     </div>
   )
-}
-
-// ---- Axis accent bar (distinguishes the two 'game at a glance' cards) ----
-
-function AccentBar({ color }: { color: string }) {
-  return <div style={{ width: 28, height: 3, borderRadius: 2, background: color }} />
 }
 
 // ---- Band / valence chip ----
@@ -99,8 +93,8 @@ function AccentBar({ color }: { color: string }) {
 function BandChip({ band }: { band: string }) {
   return (
     <span
-      className="mono shrink-0"
-      style={{ fontSize: 10, fontWeight: 600, color: bandColor(band), background: '#00000008', padding: '2px 7px', borderRadius: 6 }}
+      className="chip shrink-0"
+      style={{ color: bandColor(band), background: '#00000008', padding: '2px 7px', borderRadius: 6 }}
     >
       {bandLabel(band)}
     </span>
@@ -124,12 +118,12 @@ function FrameworkRow({ f }: { f: Framework }) {
         aria-expanded={open}
       >
         <div className="flex items-center gap-2">
-          <span className="text-[13px] font-medium flex-1 truncate">{frameworkLabel(f.framework)}</span>
+          <span className="body font-medium flex-1 truncate">{frameworkLabel(f.framework)}</span>
           {hasConcepts ? <BandChip band={f.band} /> : (
-            <span className="mono text-[10px]" style={{ color: 'var(--faint)' }}>no concepts yet</span>
+            <span className="chip" style={{ color: 'var(--faint)', fontWeight: 500 }}>no concepts yet</span>
           )}
           {hasConcepts && (
-            <span className="mono text-[11px] w-3 text-center" style={{ color: 'var(--faint)' }}>
+            <span className="chip w-3 text-center" style={{ color: 'var(--faint)' }}>
               {open ? '▾' : '▸'}
             </span>
           )}
@@ -139,8 +133,8 @@ function FrameworkRow({ f }: { f: Framework }) {
             <div className="h-full rounded-full grow-bar" style={{ width: `${f.health}%`, background: color }} />
           </div>
           <div className="shrink-0 text-right mono tabular-nums whitespace-nowrap" style={{ minWidth: 68 }}>
-            <span className="text-[13px]">{f.health.toFixed(0)}</span>
-            <span className="ml-1.5 text-[10px] font-semibold" style={{ color: deltaColor(f.trend) }}>
+            <span className="body font-medium">{f.health.toFixed(0)}</span>
+            <span className="ml-1.5 chip" style={{ color: deltaColor(f.trend) }}>
               {deltaStr(f.trend)}
             </span>
           </div>
@@ -151,11 +145,11 @@ function FrameworkRow({ f }: { f: Framework }) {
         <div className="mt-2 ml-1 pl-3 space-y-1.5" style={{ borderLeft: '1px solid var(--line)' }}>
           {f.concepts.map((c) => (
             <div key={c.label} className="flex items-center gap-2">
-              <span className="text-[12px] flex-1 truncate">{conceptLabel(c.label)}</span>
-              <span className="mono text-[10px] font-semibold" style={{ color: bandColor(c.valence_state) }}>
+              <span className="caption flex-1 truncate">{conceptLabel(c.label)}</span>
+              <span className="chip" style={{ color: bandColor(c.valence_state) }}>
                 {bandLabel(c.valence_state)}
               </span>
-              <span className="mono text-[10px] tabular-nums" style={{ color: 'var(--faint)', minWidth: 26 }}>
+              <span className="chip tabular-nums" style={{ color: 'var(--faint)', fontWeight: 500, minWidth: 26 }}>
                 {c.severity.toFixed(2)}
               </span>
             </div>
@@ -177,26 +171,26 @@ function CurrentFocus({ focus }: { focus: Focus | null }) {
         <div className="mt-2 space-y-3">
           {focus?.framework && (
             <div>
-              <div className="text-[15px] font-semibold leading-tight">
+              <div className="body font-semibold leading-tight">
                 {frameworkLabel(focus.framework.framework)}
               </div>
-              <div className="mono text-[11px] mt-0.5" style={{ color: bandColor(focus.framework.band) }}>
+              <div className="chip mt-0.5" style={{ color: bandColor(focus.framework.band), fontWeight: 500 }}>
                 health {Math.round(focus.framework.health)} · {focus.framework.band}
               </div>
             </div>
           )}
           {focus?.stroke && (
             <div>
-              <div className="text-[15px] font-semibold leading-tight">
+              <div className="body font-semibold leading-tight">
                 {dimLabel(focus.stroke.dimension)}
               </div>
-              <div className="mono text-[11px] mt-0.5" style={{ color: 'var(--muted)' }}>
+              <div className="chip mt-0.5" style={{ color: 'var(--muted)', fontWeight: 500 }}>
                 score {focus.stroke.score.toFixed(1)} · weakest stroke
               </div>
               {focus.stroke.top_patterns.length > 0 && (
                 <ul className="mt-1.5 space-y-0.5">
                   {focus.stroke.top_patterns.slice(0, 2).map((p, i) => (
-                    <li key={i} className="text-xs flex gap-1.5" style={{ color: 'var(--muted)' }}>
+                    <li key={i} className="caption flex gap-1.5">
                       <span style={{ color: 'var(--faint)' }}>•</span>
                       <span>{p.statement}</span>
                     </li>
@@ -208,9 +202,9 @@ function CurrentFocus({ focus }: { focus: Focus | null }) {
         </div>
       ) : (
         <>
-          <div className="text-[15px] font-semibold mt-1">No clear focus yet</div>
-          <div className="text-xs mt-0.5" style={{ color: 'var(--muted)' }}>
-            set once a live weakness emerges across your strokes — keep logging
+          <div className="body font-semibold mt-1">No clear focus yet</div>
+          <div className="caption mt-0.5">
+            Appears once a weakness spans multiple strokes. Keep logging.
           </div>
         </>
       )}
@@ -225,14 +219,14 @@ export default function Dashboard(
 ) {
   return (
     <section className="space-y-3">
-      <div className="eyebrow">Your game at a glance</div>
+      <div className="eyebrow">At a Glance</div>
       <div className="grid gap-4 lg:grid-cols-2">
       <div className="card p-6 rise" style={{ animationDelay: '40ms' }}>
         <div className="flex items-start justify-between">
           <div>
-            <AccentBar color="var(--green)" />
-            <h2 className="text-[15px] font-bold mt-1.5">Skill Scores</h2>
-            <p className="text-xs mt-0.5" style={{ color: 'var(--muted)' }}>stroke dimensions, scored 0–100</p>
+            <div className="accent-bar" style={{ background: 'var(--green)' }} />
+            <h2 className="heading mt-2">Stroke Scores</h2>
+            <p className="caption mt-0.5">six dimensions, scored 0–100</p>
           </div>
           <Ring value={scores.overall} size={62} label="overall" />
         </div>
@@ -242,24 +236,23 @@ export default function Dashboard(
       <div className="card p-6 flex flex-col rise" style={{ animationDelay: '120ms' }}>
         <div className="flex items-start justify-between">
           <div>
-            <AccentBar color="var(--blue)" />
-            <div className="hop mt-1.5">concept → framework</div>
-            <h2 className="text-[15px] font-bold">Framework Health</h2>
-            <p className="text-xs mt-0.5" style={{ color: 'var(--muted)' }}>concepts rolled up into the pillars of your game</p>
+            <div className="accent-bar" style={{ background: 'var(--blue)' }} />
+            <h2 className="heading mt-2">Framework Health</h2>
+            <p className="caption mt-0.5">how your mechanics hold up across every stroke</p>
           </div>
           <div className="text-right">
             <div className="eyebrow">Streak</div>
             <div className="mt-1 flex items-baseline gap-1 justify-end">
-              <span className="text-2xl font-bold leading-none">{scores.streak}</span>
-              <span className="text-xs" style={{ color: 'var(--muted)' }}>wk</span>
+              <span className="display">{scores.streak}</span>
+              <span className="caption">wk</span>
             </div>
           </div>
         </div>
 
         <div className="mt-5 space-y-3.5 flex-1">
           {frameworks.length === 0 ? (
-            <p className="text-[13px]" style={{ color: 'var(--faint)' }}>
-              No framework signal yet — Rally builds these as concepts emerge across your strokes.
+            <p className="caption">
+              Rally builds these pillars as it spots patterns across your strokes. Keep logging.
             </p>
           ) : (
             frameworks.map((f) => <FrameworkRow key={f.framework} f={f} />)

@@ -17,7 +17,6 @@ const MAX_MB = 100
 const MAX_SECONDS = 60
 const ALLOWED_EXTS = ['.mp4', '.mov', '.m4v', '.webm']
 
-// Read duration/resolution from the file locally; reject over-limit clips before upload.
 function precheckClip(file: File): Promise<string | null> {
   return new Promise((resolve) => {
     const name = file.name.toLowerCase()
@@ -49,24 +48,25 @@ function BriefingCard({ briefing, onRefresh, busy }: { briefing: Briefing; onRef
     >
       <div className="flex items-center justify-between">
         <div className="eyebrow" style={{ color: 'var(--green)' }}>Before your next session</div>
-        <button onClick={onRefresh} disabled={busy} className="mono text-[10px] disabled:opacity-50" style={{ color: 'var(--muted)' }}>
+        <button onClick={onRefresh} disabled={busy} className="chip disabled:opacity-50" style={{ color: 'var(--muted)', fontWeight: 500 }}>
           {busy ? 'writing…' : '↻ refresh'}
         </button>
       </div>
-      <p className="text-[15px] leading-relaxed mt-2 whitespace-pre-wrap">{briefing.content}</p>
+      <h2 className="heading mt-1" style={{ color: 'var(--ink)' }}>Briefing</h2>
+      <p className="body mt-1.5 whitespace-pre-wrap">{briefing.content}</p>
       <div className="flex flex-wrap gap-2 mt-4">
         {g.focus?.framework && (
-          <span className="mono text-[11px] font-semibold text-white px-2.5 py-1 rounded-full" style={{ background: 'var(--green)' }}>
+          <span className="chip text-white px-2.5 py-1 rounded-full" style={{ background: 'var(--green)' }}>
             focus: {frameworkLabel(g.focus.framework.framework)}
           </span>
         )}
         {g.focus?.stroke && (
-          <span className="mono text-[11px] font-semibold px-2.5 py-1 rounded-full" style={{ background: '#fff', border: '1px solid #d9e7dd', color: 'var(--green)' }}>
+          <span className="chip px-2.5 py-1 rounded-full" style={{ background: '#fff', border: '1px solid #d9e7dd', color: 'var(--green)' }}>
             stroke: {dimLabel(g.focus.stroke.dimension)}
           </span>
         )}
         {(g.patterns?.active ?? []).slice(0, 2).map((p, i) => (
-          <span key={`p${i}`} className="mono text-[11px] px-2.5 py-1 rounded-full" style={{ background: '#fff', border: '1px solid #d9e7dd', color: '#3f8a5e' }}>
+          <span key={`p${i}`} className="chip px-2.5 py-1 rounded-full" style={{ background: '#fff', border: '1px solid #d9e7dd', color: '#3f8a5e' }}>
             {dimLabel(p.dimension)} ×{p.seen}
           </span>
         ))}
@@ -75,7 +75,7 @@ function BriefingCard({ briefing, onRefresh, busy }: { briefing: Briefing; onRef
           .sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta))
           .slice(0, 3)
           .map((s) => (
-            <span key={s.dimension} className="mono text-[11px] px-2.5 py-1 rounded-full" style={{ background: '#fff', border: '1px solid var(--line)', color: 'var(--muted)' }}>
+            <span key={s.dimension} className="chip px-2.5 py-1 rounded-full" style={{ background: '#fff', border: '1px solid var(--line)', color: 'var(--muted)' }}>
               {dimLabel(s.dimension)} {s.score}
               {s.delta > 0 ? '↑' : '↓'}
             </span>
@@ -170,7 +170,6 @@ export default function App() {
       body: JSON.stringify({ video_url: videoUrl, played_at: playedAt || null }),
     })
     if (resp.status === 409) {
-      // clip already logged — force it through (clips have no dup-prompt UI)
       resp = await fetch('/api/sessions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -218,7 +217,7 @@ export default function App() {
       const r = await fetch('/api/briefing', { method: 'POST' })
       if (r.ok) setBriefing(await r.json())
     } catch {
-      /* ignore — the card stays in its current state */
+      /* ignore */
     } finally {
       setBriefingBusy(false)
     }
@@ -229,20 +228,28 @@ export default function App() {
       <div className="mx-auto w-full max-w-5xl space-y-4">
         <header className="rise flex items-end justify-between">
           <div>
-            <h1 className="text-[26px] font-bold tracking-tight leading-none">Rally</h1>
-            <p className="text-sm mt-1.5" style={{ color: 'var(--muted)' }}>Your tennis game, remembered.</p>
+            <h1 className="display">Rally</h1>
+            <p className="caption mt-1.5">Your tennis game, remembered.</p>
           </div>
           <div className="eyebrow hidden sm:block">memory-first coach</div>
         </header>
 
         {scores && <Dashboard scores={scores} focus={focus} frameworks={frameworks} />}
 
+        {/* Diff banner — the memory-loop money-shot, promoted to a full-width toast */}
+        {banner && (
+          <div className="diff-banner rise" style={{ animationDelay: '160ms' }}>
+            {banner}
+          </div>
+        )}
+
         {briefing ? (
           <BriefingCard briefing={briefing} onRefresh={genBriefing} busy={briefingBusy} />
         ) : (
           <section className="card p-6 rise" style={{ animationDelay: '180ms' }}>
             <div className="eyebrow" style={{ color: 'var(--green)' }}>Before your next session</div>
-            <p className="text-[14px] mt-2" style={{ color: 'var(--muted)' }}>
+            <h2 className="heading mt-1">Briefing</h2>
+            <p className="caption mt-1">
               No briefing yet — Rally writes one from your current memory (top patterns, scores, focus).
               It appears automatically after you log a session, or generate one now.
             </p>
@@ -259,14 +266,18 @@ export default function App() {
 
         {/* Log a session */}
         <section className="card p-6 rise" style={{ animationDelay: '260ms' }}>
-          <h2 className="text-[15px] font-bold mb-3">Log a Session</h2>
-          <div className="flex items-center gap-1 mb-3">
+          <h2 className="heading">Log a Session</h2>
+          <p className="caption mt-0.5">
+            Jot down what you worked on. Rally reads between the lines.
+          </p>
+
+          <div className="flex items-center gap-1 mt-3 mb-3">
             {(['text', 'clip'] as const).map((m) => (
               <button
                 key={m}
                 type="button"
                 onClick={() => { setMode(m); setError(null); setDupPrompt(null) }}
-                className="mono text-[11px] px-3 py-1 rounded-full"
+                className="chip px-3 py-1 rounded-full"
                 style={mode === m
                   ? { background: 'var(--ink)', color: '#fff' }
                   : { border: '1px solid var(--line)', color: 'var(--muted)' }}
@@ -278,17 +289,12 @@ export default function App() {
 
           {mode === 'text' ? (
             <form onSubmit={submit} className="space-y-3">
-              {banner && (
-                <div className="flex justify-end">
-                  <span className="mono text-[11px]" style={{ color: 'var(--green)' }}>{banner}</span>
-                </div>
-              )}
               <textarea
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
                 rows={3}
                 placeholder="Played 2h with Alex. Backhand slice kept sailing long whenever he pushed me deep. Serve felt great — maybe 6 aces."
-                className="w-full rounded-xl p-3.5 text-[14px] leading-relaxed focus:outline-none focus:ring-2"
+                className="body w-full rounded-xl p-3.5 focus:outline-none focus:ring-2"
                 style={{ border: '1px solid var(--line)', background: '#fffdf8' }}
               />
               <div className="flex items-center justify-between gap-3">
@@ -296,8 +302,8 @@ export default function App() {
                   type="date"
                   value={playedAt}
                   onChange={(e) => setPlayedAt(e.target.value)}
-                  className="mono rounded-lg px-3 py-2 text-[13px]"
-                  style={{ border: '1px solid var(--line)', background: '#fffdf8', color: 'var(--muted)' }}
+                  className="chip rounded-lg px-3 py-2"
+                  style={{ border: '1px solid var(--line)', background: '#fffdf8', color: 'var(--muted)', fontWeight: 500 }}
                 />
                 <button
                   type="submit"
@@ -308,21 +314,16 @@ export default function App() {
                   {submitting ? 'Rally is reading…' : 'Add log'}
                 </button>
               </div>
-              {error && <p className="mono text-[12px]" style={{ color: 'var(--clay)' }}>{error}</p>}
+              {error && <p className="chip" style={{ color: 'var(--clay)', fontWeight: 500 }}>{error}</p>}
             </form>
           ) : (
             <div className="space-y-3">
-              {banner && (
-                <div className="flex justify-end">
-                  <span className="mono text-[11px]" style={{ color: 'var(--green)' }}>{banner}</span>
-                </div>
-              )}
               <div
                 className="w-full flex items-center gap-3 rounded-lg pl-1.5 pr-3 py-1.5"
                 style={{ border: '1px solid var(--line)', background: '#fffdf8' }}
               >
                 <label
-                  className="mono text-[11px] font-semibold px-3 py-2 rounded-md cursor-pointer shrink-0"
+                  className="chip px-3 py-2 rounded-md cursor-pointer shrink-0"
                   style={{ background: 'var(--ink)', color: '#fff' }}
                 >
                   Choose clip
@@ -342,7 +343,7 @@ export default function App() {
                   />
                 </label>
                 <span
-                  className="text-[12.5px] truncate flex-1"
+                  className="caption flex-1 truncate"
                   style={{ color: clipFile ? 'var(--ink)' : 'var(--faint)' }}
                 >
                   {clipFile ? clipFile.name : 'No clip chosen'}
@@ -351,15 +352,15 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setClipFile(null)}
-                    className="mono text-[13px] leading-none shrink-0"
-                    style={{ color: 'var(--faint)' }}
+                    className="chip leading-none shrink-0"
+                    style={{ color: 'var(--faint)', fontWeight: 500, fontSize: 13 }}
                     aria-label="Remove selected clip"
                   >
                     ×
                   </button>
                 )}
               </div>
-              <div className="mono text-[11px]" style={{ color: 'var(--faint)' }}>
+              <div className="chip" style={{ color: 'var(--faint)', fontWeight: 500 }}>
                 Tennis clip · mp4/mov · ≤ 60s · ≤ 100 MB · 480–2560px · Rally samples ~2 frames/sec
               </div>
               <input
@@ -367,7 +368,7 @@ export default function App() {
                 value={clipUrl}
                 onChange={(e) => setClipUrl(e.target.value)}
                 placeholder="…or paste a public https://…/clip.mp4 URL"
-                className="w-full rounded-lg px-3 py-2 text-[13px]"
+                className="body w-full rounded-lg px-3 py-2"
                 style={{ border: '1px solid var(--line)', background: '#fffdf8' }}
                 disabled={!!clipFile}
               />
@@ -376,8 +377,8 @@ export default function App() {
                   type="date"
                   value={playedAt}
                   onChange={(e) => setPlayedAt(e.target.value)}
-                  className="mono rounded-lg px-3 py-2 text-[13px]"
-                  style={{ border: '1px solid var(--line)', background: '#fffdf8', color: 'var(--muted)' }}
+                  className="chip rounded-lg px-3 py-2"
+                  style={{ border: '1px solid var(--line)', background: '#fffdf8', color: 'var(--muted)', fontWeight: 500 }}
                 />
                 <button
                   type="button"
@@ -389,13 +390,13 @@ export default function App() {
                   {submitting ? 'Rally is watching…' : 'Add log'}
                 </button>
               </div>
-              {clipError && <p className="mono text-[12px]" style={{ color: 'var(--clay)' }}>{clipError}</p>}
-              {error && <p className="mono text-[12px]" style={{ color: 'var(--clay)' }}>{error}</p>}
+              {clipError && <p className="chip" style={{ color: 'var(--clay)', fontWeight: 500 }}>{clipError}</p>}
+              {error && <p className="chip" style={{ color: 'var(--clay)', fontWeight: 500 }}>{error}</p>}
             </div>
           )}
 
           {dupPrompt && (
-            <div className="mt-3 rounded-xl px-4 py-3 text-[13px]" style={{ border: '1px solid #e3d6b8', background: '#f8f2e2', color: '#6b5d38' }}>
+            <div className="mt-3 rounded-xl px-4 py-3 caption" style={{ border: '1px solid #e3d6b8', background: '#f8f2e2', color: '#6b5d38' }}>
               <p>
                 This looks identical to {dupPrompt.length > 1 ? 'sessions' : 'a session'} you already logged (
                 {dupPrompt.map((d) => d.played_at ?? d.created_at.slice(0, 10)).join(', ')}). Log it anyway?
