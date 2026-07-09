@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
-import type { Briefing, Focus, Pattern, Scores, Session } from './types'
+import type { Briefing, Focus, Framework, Pattern, Scores, Session } from './types'
 import { DIFF_ORDER, TAG_STYLE, dimLabel, frameworkLabel } from './types'
 import Dashboard from './components/Dashboard'
 import ScoutReport from './components/ScoutReport'
@@ -88,6 +88,7 @@ function BriefingCard({ briefing, onRefresh, busy }: { briefing: Briefing; onRef
 export default function App() {
   const [scores, setScores] = useState<Scores | null>(null)
   const [focus, setFocus] = useState<Focus | null>(null)
+  const [frameworks, setFrameworks] = useState<Framework[]>([])
   const [patterns, setPatterns] = useState<Pattern[]>([])
   const [sessions, setSessions] = useState<Session[]>([])
   const [briefing, setBriefing] = useState<Briefing | null>(null)
@@ -107,6 +108,7 @@ export default function App() {
 
   const loadScores = () => fetch('/api/scores').then((r) => r.json()).then(setScores).catch(() => {})
   const loadFocus = () => fetch('/api/focus').then((r) => r.json()).then(setFocus).catch(() => {})
+  const loadFrameworks = () => fetch('/api/frameworks').then((r) => r.json()).then(setFrameworks).catch(() => {})
   const loadPatterns = () => fetch('/api/patterns?include_faded=1').then((r) => r.json()).then(setPatterns).catch(() => {})
   const loadSessions = () => fetch('/api/sessions').then((r) => r.json()).then(setSessions).catch(() => {})
   const loadBriefing = () => fetch('/api/briefing').then((r) => r.json()).then(setBriefing).catch(() => {})
@@ -114,6 +116,7 @@ export default function App() {
   useEffect(() => {
     loadScores()
     loadFocus()
+    loadFrameworks()
     loadPatterns()
     loadSessions()
     loadBriefing()
@@ -137,7 +140,7 @@ export default function App() {
     if (cons.ok) setBanner(formatDiff((await cons.json()).diff))
     const brief = await fetch('/api/briefing', { method: 'POST' })
     if (brief.ok) setBriefing(await brief.json())
-    await Promise.all([loadScores(), loadFocus(), loadPatterns(), loadSessions()])
+    await Promise.all([loadScores(), loadFocus(), loadFrameworks(), loadPatterns(), loadSessions()])
   }
 
   async function runLog(force: boolean) {
@@ -186,7 +189,7 @@ export default function App() {
     if (cons.ok) setBanner(formatDiff((await cons.json()).diff))
     const brief = await fetch('/api/briefing', { method: 'POST' })
     if (brief.ok) setBriefing(await brief.json())
-    await Promise.all([loadScores(), loadFocus(), loadPatterns(), loadSessions()])
+    await Promise.all([loadScores(), loadFocus(), loadFrameworks(), loadPatterns(), loadSessions()])
   }
 
   async function runClip() {
@@ -232,7 +235,7 @@ export default function App() {
           <div className="eyebrow hidden sm:block">memory-first coach</div>
         </header>
 
-        {scores && <Dashboard scores={scores} focus={focus} />}
+        {scores && <Dashboard scores={scores} focus={focus} frameworks={frameworks} />}
 
         {briefing ? (
           <BriefingCard briefing={briefing} onRefresh={genBriefing} busy={briefingBusy} />
@@ -256,6 +259,7 @@ export default function App() {
 
         {/* Log a session */}
         <section className="card p-6 rise" style={{ animationDelay: '260ms' }}>
+          <h2 className="text-[15px] font-bold mb-3">Log a Session</h2>
           <div className="flex items-center gap-1 mb-3">
             {(['text', 'clip'] as const).map((m) => (
               <button
@@ -274,10 +278,11 @@ export default function App() {
 
           {mode === 'text' ? (
             <form onSubmit={submit} className="space-y-3">
-              <div className="flex items-baseline justify-between">
-                <label className="eyebrow">Log a session</label>
-                {banner && <span className="mono text-[11px]" style={{ color: 'var(--green)' }}>{banner}</span>}
-              </div>
+              {banner && (
+                <div className="flex justify-end">
+                  <span className="mono text-[11px]" style={{ color: 'var(--green)' }}>{banner}</span>
+                </div>
+              )}
               <textarea
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
@@ -307,10 +312,11 @@ export default function App() {
             </form>
           ) : (
             <div className="space-y-3">
-              <div className="flex items-baseline justify-between">
-                <label className="eyebrow">Log a clip</label>
-                {banner && <span className="mono text-[11px]" style={{ color: 'var(--green)' }}>{banner}</span>}
-              </div>
+              {banner && (
+                <div className="flex justify-end">
+                  <span className="mono text-[11px]" style={{ color: 'var(--green)' }}>{banner}</span>
+                </div>
+              )}
               <div
                 className="w-full flex items-center gap-3 rounded-lg pl-1.5 pr-3 py-1.5"
                 style={{ border: '1px solid var(--line)', background: '#fffdf8' }}

@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { Pattern } from '../types'
-import { TAG_STYLE, dimLabel } from '../types'
+import { TAG_STYLE, conceptLabel, dimLabel } from '../types'
 
 function PatternCard({ p }: { p: Pattern }) {
   const tag = TAG_STYLE[p.tag] ?? TAG_STYLE.new
@@ -25,6 +25,7 @@ function PatternCard({ p }: { p: Pattern }) {
       </div>
       <div className="mt-2 mono text-[11px]" style={{ color: 'var(--faint)' }}>
         {dimLabel(p.dimension)} · seen {p.seen}×
+        {p.concept && <> · {conceptLabel(p.concept)}</>}
       </div>
     </div>
   )
@@ -55,8 +56,9 @@ export default function ScoutReport({ patterns }: { patterns: Pattern[] }) {
     <div className="card p-6 rise flex flex-col lg:h-full lg:min-h-0" style={{ animationDelay: '240ms' }}>
       <div className="flex items-start justify-between gap-3 shrink-0">
         <div>
-          <h2 className="text-[15px] font-bold">Scout Report</h2>
-          <p className="text-xs mt-0.5" style={{ color: 'var(--muted)' }}>what Rally knows about your game</p>
+          <div className="hop">pattern → concept</div>
+          <h2 className="text-[15px] font-bold mt-1">Consolidation</h2>
+          <p className="text-xs mt-0.5" style={{ color: 'var(--muted)' }}>the weaknesses Rally tracks, grouped into concepts</p>
           {patterns.length > 0 && <div className="eyebrow mt-2">{meta}</div>}
         </div>
         {patterns.length > 0 && (

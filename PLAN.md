@@ -79,7 +79,7 @@ flowchart TB
         SEM["Semantic patterns<br/>narrow mechanisms<br/>active/resolving/resolved/faded"]
         SLOW["Slow loop · run_concepts<br/>cluster patterns (noisy-OR)"]
         CPT["Concepts → 5 frameworks<br/>emergent mechanism axis"]
-        DER["Derived state<br/>stroke scores · focus"]
+        DER["Derived state<br/>stroke scores · framework health · focus"]
     end
 
     subgraph Retrieval["Reasoning"]
@@ -381,6 +381,10 @@ spec: `docs/superpowers/specs/2026-07-07-memory-core-redesign-design.md`; plan:
   hierarchical Scout Report UI (Phase 6). Open design note (carried to Phase 4): reconcile
   `strength` semantics — pattern weakness-*salience* vs concept/framework *health* (inverse).
 
+**Thu Jul 9 — Memory Core Redesign (dual-axis focus + dual-axis briefing) and UI enhancement:**
+- ✅ 
+
+
 ## 7. Deliverables checklist (Devpost official rules, verified Jul 3)
 
 **Deadline: Jul 9, 2026, 2:00pm PDT.** Judging Jul 10–31; winners ~Aug 7. MemoryAgent prize:
@@ -463,15 +467,48 @@ $7,000 cash + $3,000 credits (+ top-10 honorable mentions $500/$500, top-10 blog
 ### README/deck line (rubric: 30% technical depth)
 
 > Consolidation design follows the cursor + append-only-truth + derived-views pattern used by
-> production agent frameworks (nanobot, Claude Code) — with a structured-ops reflection step
+> production agent frameworks (nanobonotes and clips — the ground truth Rally never editsGt, Claude Code) — with a structured-ops reflection step
 > so decay is mechanical, memory is replayable, and every briefing is traceable to the
 > observations that produced it.
 
 
-## My Scatchpad
-1. raw session log -> several observations -> consolidate (new/resolved/strengthened) -> updated pattern (active/faded/resolved with decaying in consideration during fading) -> breifing (top-K patterns, scores etc.) -> dashboard (scores, streak, focus)
-
+## My Scratchpad
 TODO: 
-1. Enhance accuracy of consolidation
+~~1. Enhance accuracy of consolidation~~
+1. Loop prompting and real data test + video accuracy
+
+    ```
+    We are almost finish the memory system building for this project and now step into the polishing result phase.
+
+    I want you, considering youself as a senior full-stack engineer, great product
+    manager and tennis enthuist to build a loop that can evaluate -> analyze ->
+    polish -> evaluate the quality of our three-tier memory design.
+
+    This should include:
+    1. Using current real data from @data/seed_sessions.jsonl and leverage script
+    @backend/scripts/seed_inspect.py to check on each intermediate result changing, such as how raw data becomes to observation, how obs becomes pattern, then pattern becomes concept, finally impact framework and dimension score.
+    2. Generate more raw data that mock different kinds of tennis enthusit and different styles of making notes to test the generalization of the system.
+    3. Question each single intermediate result whether it is reasonable, e.g. if the
+    observation extracted is legit to split raw data to certain error_pattern, outcome,
+    evidence_type, reccurence etc; if certain observation is legit to be assigned an existing pattern or created pattern; if a pattern is legit to be assgiend to certain concept; if the severity score changing is reasonable.
+
+    If there's some section that seems off, dig into the reason behind and make good
+    guess about which part should be attempted and may fix/improve the situation.
+    The attempts you make include but not limited to: 1) user/system prompts
+    changing, different model changing; 2)state transition method changing in fast
+    loop and slow loop; 3) scorig computation changing among their sections; 4)
+    current focus and briefing consideration etc.
+
+    Write down your observation, reasoning process, attempts and the result. Your
+    final attempt should clearly show improvement for the things that you try to
+    resolve in either quantitative and qualitative way.
+
+    Do not worry about video ingestion quality - we will make a separate polishing
+    loop for it.
+
+    Create a new branch for this polishing loop task.
+    ```
+
 2. Bilingual support
-3. Hint about about status def
+~~3. Hint about about status def~~
+4. Delete obs - what needs to be deleted and the impact of anything related to score

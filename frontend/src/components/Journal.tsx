@@ -101,8 +101,9 @@ export default function Journal({ sessions }: { sessions: Session[] }) {
     <div className="card p-6 rise flex flex-col lg:h-full lg:min-h-0" style={{ animationDelay: '320ms' }}>
       <div className="flex items-baseline justify-between gap-3 shrink-0">
         <div>
-          <h2 className="text-[15px] font-bold">Journal</h2>
-          <p className="text-xs mt-0.5" style={{ color: 'var(--muted)' }}>how your logs get evolved</p>
+          <div className="hop">log → pattern</div>
+          <h2 className="text-[15px] font-bold mt-1">Journal</h2>
+          <p className="text-xs mt-0.5" style={{ color: 'var(--muted)' }}>each session, and the patterns it moved</p>
         </div>
         {sessions.length > 0 && (
           <div className="eyebrow shrink-0">

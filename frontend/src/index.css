@@ -45,6 +45,14 @@ body {
   color: var(--muted);
 }
 .mono { font-family: var(--font-mono); }
+/* Pipeline-hop chip — names a card's step in raw log → pattern → concept → framework. */
+.hop {
+  font-family: var(--font-mono);
+  font-weight: 600;
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  color: var(--faint);
+}
 
 /* --- staggered page-load reveal --- */
 @keyframes rise {

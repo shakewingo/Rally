@@ -1,0 +1,18 @@
+{# mock_gen_user.jinja #}
+Generate {{ count }} session notes for a tennis player with the following persona:
+
+**Skill level**: {{ persona }}
+**Language**: {{ language }}
+**Cadence**: {{ cadence }} sessions per week, starting from {{ start_date }}
+**Focus areas**: {{ focus_areas }}
+
+{% if persona_desc %}
+**Persona description**: {{ persona_desc }}
+{% endif %}
+
+Generate sessions that span {{ weeks }} weeks. Include realistic patterns:
+- Some issues appear early, get reinforced 3-4 times, then improve
+- Some issues are fixed, then relapse once
+- New issues appear mid-timeline
+- At least 2-3 mechanisms persist across multiple sessions
+- Vary session types: some explicit lessons, some self-practice, some match reflections

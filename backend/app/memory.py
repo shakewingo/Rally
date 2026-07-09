@@ -76,7 +76,9 @@ class Memory:
                     else (Status.ACTIVE, Status.RESOLVING, Status.RESOLVED))
         placeholders = ",".join("?" for _ in statuses)
         rows = self.conn.execute(
-            f"SELECT * FROM patterns WHERE status IN ({placeholders}) ORDER BY severity DESC, id DESC",
+            f"SELECT p.*, c.label AS concept, c.framework AS framework "
+            f"FROM patterns p LEFT JOIN concepts c ON c.id = p.concept_id "
+            f"WHERE p.status IN ({placeholders}) ORDER BY p.severity DESC, p.id DESC",
             statuses,
         ).fetchall()
         out = []
@@ -120,7 +122,7 @@ class Memory:
         severity is stored in the DB (recomputed at each slow run). valence_state
         and status are derived on read from member lifecycle states.
         """
-        # One query for all docked patterns, grouped by concept in-memory (avoids N+1).
+        # One query for all docked patterns, grouped by concept in-memory
         members_by_concept: dict[int, list[dict]] = {}
         for p in self.conn.execute(
             "SELECT id, statement, dimension, severity, status, last_change, concept_id "
@@ -187,16 +189,13 @@ class Memory:
 
     # ── Focus (cross-axis) ─────────────────────────────────────────────────
 
-    def current_focus(self) -> str | None:
-        """Name of the lowest-health framework with a live weakness/regressed band, else None."""
-        fw = pick_focus_framework(self.framework_health())
-        return fw["framework"] if fw else None
-
     def get_focus(self, *, frameworks: list[dict] | None = None,
                   scores: dict | None = None) -> dict:
         """Dual-axis focus: weakest stroke dimension + lowest-health framework.
 
-        Stroke focus = lowest-scoring dimension + its top-2 active patterns.
+        Stroke focus = weakest dimension that carries active patterns (so its top-2
+        patterns give an actionable "why"), falling back to the plain lowest-scoring
+        dimension when none have patterns.
         Framework focus = lowest-health framework with a live weakness.
         Returns None for either axis when there is no meaningful signal. Callers that
         already hold `framework_health()`/`get_scores()` results pass them in to avoid
@@ -207,7 +206,14 @@ class Memory:
         if frameworks is None:
             frameworks = self.framework_health()
         dims = scores["dimensions"]
-        stroke_dim = min(dims, key=lambda d: d["score"]) if dims else None
+        stroke_dim = None
+        if dims:
+            with_patterns = {
+                r["dimension"] for r in self.conn.execute(
+                    "SELECT DISTINCT dimension FROM patterns WHERE status='active'")
+            }
+            actionable = [d for d in dims if d["dimension"] in with_patterns]
+            stroke_dim = min(actionable or dims, key=lambda d: d["score"])
 
         stroke_patterns = []
         if stroke_dim:

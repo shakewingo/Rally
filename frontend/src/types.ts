@@ -14,8 +14,19 @@ export interface Scores {
 
 // Dual-axis focus (backend memory.get_focus / GET /api/focus).
 export interface Focus {
-  stroke: { dimension: string; score: number } | null
+  stroke: { dimension: string; score: number; top_patterns: { statement: string }[] } | null
   framework: { framework: string; health: number; band: string } | null
+}
+
+// Framework-axis health row (backend memory.framework_health / GET /api/frameworks).
+export interface Framework {
+  framework: string
+  health: number
+  severity: number
+  band: string
+  trend: number
+  breadth: number
+  concepts: { label: string; valence_state: string; severity: number }[]
 }
 
 // Durable pattern lifecycle — mirrors backend models.Status.
@@ -35,6 +46,9 @@ export interface Pattern {
   seen: number
   tag: Tag
   last_change: string | null
+  // Framework-axis membership (null until the slow loop clusters this pattern).
+  concept: string | null
+  framework: string | null
 }
 
 export interface Observation {
@@ -121,6 +135,35 @@ const FRAMEWORK_LABEL: Record<string, string> = {
 }
 export const frameworkLabel = (f: string) =>
   FRAMEWORK_LABEL[f] ?? f.replace(/_/g, ' ').replace(/^\w/, (c) => c.toUpperCase())
+
+// Concept slug → readable label (framework-axis middle tier). Falls back to a
+// de-slugged Title Case, so unseen concepts still render sensibly.
+export const conceptLabel = (c: string) =>
+  c.replace(/_/g, ' ').replace(/^\w/, (ch) => ch.toUpperCase())
+
+// Framework band / concept valence share one categorical color scale.
+const BAND_COLOR: Record<string, string> = {
+  consolidated: 'var(--green)',
+  improving: 'var(--blue)',
+  weakness: 'var(--amber)',
+  regressed: 'var(--clay)',
+}
+export const bandColor = (band: string) => BAND_COLOR[band] ?? 'var(--faint)'
+export const bandLabel = (band: string) => band.charAt(0).toUpperCase() + band.slice(1)
+
+// Signed-delta rendering — shared by the radar vertex chips (stroke deltas) and
+// the framework trend arrows.
+export function deltaColor(delta: number): string {
+  if (delta > 0) return 'var(--green)'
+  if (delta < 0) return 'var(--clay)'
+  return 'var(--faint)'
+}
+export function deltaStr(delta: number): string {
+  const n = Math.round(delta * 10) / 10
+  if (n > 0) return `▲+${n}`
+  if (n < 0) return `▼${n}`
+  return '·'
+}
 
 // Lifecycle tag → { label, ink, bg }. One table for every Change/Tag value —
 // shared by the Scout Report badges (Tag) and the Journal diff chips (Consolidation).
