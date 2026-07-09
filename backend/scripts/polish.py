@@ -110,6 +110,8 @@ def build_parser() -> argparse.ArgumentParser:
     pi.add_argument("--fresh", action="store_true", help="Wipe DB before running")
     pi.add_argument("--no-brief", action="store_true", help="Skip briefing generation")
     pi.add_argument("--attempt-id", default=None, help="Snapshot dir name (default: auto-generated)")
+    pi.add_argument("--pattern-model", default=None, help="Override model for pattern consolidation (default: QWEN_CHAT_MODEL)")
+    pi.add_argument("--concept-model", default=None, help="Override model for concept clustering (default: QWEN_CHAT_MODEL)")
 
     # judge
     pj = sub.add_parser("judge", help="Judge a snapshot with a stronger model")
@@ -259,7 +261,8 @@ def cmd_inspect(args):
         pats_for_llm = consolidator._load_patterns()
         pattern_user = qwen.render_prompt("pattern_user.jinja",
                                           observations=obs_for_llm, patterns=pats_for_llm)
-        pattern_reply = qwen.chat(pattern_user, system=pattern_system, model=config.QWEN_CHAT_MODEL)
+        pattern_model = getattr(args, "pattern_model", None) or config.QWEN_CHAT_MODEL
+        pattern_reply = qwen.chat(pattern_user, system=pattern_system, model=pattern_model)
         pattern_ops = Consolidator.parse_ops(
             pattern_reply,
             {p["id"] for p in pats_for_llm},
@@ -287,7 +290,8 @@ def cmd_inspect(args):
     concept_system = qwen.render_prompt("concept_system.jinja", frameworks=list(FRAMEWORKS))
     concept_user = qwen.render_prompt("concept_user.jinja",
                                       patterns=unclustered, concepts=concepts)
-    concept_reply = qwen.chat(concept_user, system=concept_system, model=config.QWEN_CHAT_MODEL)
+    concept_model = getattr(args, "concept_model", None) or config.QWEN_CHAT_MODEL
+    concept_reply = qwen.chat(concept_user, system=concept_system, model=concept_model)
     concept_ops = Consolidator.parse_concept_ops(
         concept_reply,
         {p["id"] for p in unclustered},
