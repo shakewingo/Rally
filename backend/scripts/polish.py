@@ -748,7 +748,75 @@ def cmd_diff(args):
         print()
 
 
-def cmd_report(args): pass
+def cmd_report(args):
+    """Generate a markdown report across all snapshot attempts."""
+    if not SNAPSHOT.exists():
+        raise SystemExit("No snapshots directory found. Run inspect first.")
+
+    attempts = sorted(
+        [d.name for d in SNAPSHOT.iterdir() if d.is_dir() and (d / "06-scores.json").exists()],
+        key=lambda n: n,  # chronological by naming convention
+    )
+    if not attempts:
+        raise SystemExit("No valid snapshots found (each needs at least 06-scores.json).")
+
+    lines = [
+        "# Polishing Report — Memory System Quality",
+        "",
+        f"Generated: {__import__('datetime').datetime.now().strftime('%Y-%m-%d %H:%M')}",
+        f"Snapshots: {len(attempts)} attempts",
+        "",
+        "## Attempts",
+        "",
+    ]
+
+    for aid in attempts:
+        lines.append(f"### {aid}")
+        # Judge results
+        judge = read_snapshot(aid, "08-judge-results")
+        if judge:
+            lines.append(f"- **Judge model**: {judge.get('judge_model', '?')}")
+            results = judge.get("results", {})
+            for tier, data in results.items():
+                if isinstance(data, list):
+                    scores = [r.get("score", 0) for r in data if isinstance(r, dict) and "score" in r]
+                    avg = round(sum(scores) / len(scores), 1) if scores else "N/A"
+                    lines.append(f"- **{tier}** avg score: {avg} ({len(scores)} items)")
+                elif isinstance(data, dict) and "score" in data:
+                    lines.append(f"- **{tier}** score: {data['score']}")
+        else:
+            lines.append("- (not judged yet)")
+
+        # Pattern stats
+        patterns = read_snapshot(aid, "02-patterns")
+        if patterns:
+            active = [p for p in patterns if p.get("status") == "active"]
+            resolved = [p for p in patterns if p.get("status") == "resolved"]
+            lines.append(f"- **Patterns**: {len(patterns)} total ({len(active)} active, {len(resolved)} resolved)")
+            lines.append(f"- **Avg severity** (active): {round(sum(p['severity'] for p in active) / len(active), 2) if active else 'N/A'}")
+
+        # Score stats
+        scores = read_snapshot(aid, "06-scores")
+        if scores:
+            sc = scores.get("scores", {})
+            lines.append(f"- **Overall score**: {sc.get('overall', '?')}")
+            focus = scores.get("focus", {})
+            sf = focus.get("stroke", {})
+            ff = focus.get("framework", {})
+            if sf:
+                lines.append(f"- **Stroke focus**: {sf.get('dimension', '?')} ({sf.get('score', '?')})")
+            if ff:
+                lines.append(f"- **Framework focus**: {ff.get('framework', '?')} (health {ff.get('health', '?')})")
+
+        lines.append("")
+
+    report = "\n".join(lines)
+
+    if args.output:
+        Path(args.output).write_text(report)
+        print(f"Report written to {args.output}")
+    else:
+        print(report)
 
 
 if __name__ == "__main__":
