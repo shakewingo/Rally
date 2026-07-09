@@ -311,7 +311,163 @@ def cmd_inspect(args):
     print(f"\nSnapshots saved to {snapshot_dir(aid)}")
 
 
-def cmd_judge(args): pass
+def _call_judge(system_prompt: str, user_content: str, model: str) -> dict:
+    """Call the judge model and parse its structured JSON output."""
+    from app import qwen
+    import re
+
+    reply = qwen.chat(user_content, system=system_prompt, model=model)
+    text = (reply or "").strip()
+    # Strip fences if present
+    fenced = re.match(r"^```(?:json)?\s*(.*?)\s*```$", text, re.DOTALL)
+    if fenced:
+        text = fenced.group(1)
+    return json.loads(text)
+
+
+def _judge_extraction(snapshot: dict, model: str) -> dict:
+    """Judge extraction quality: evidence_type, specificity, coverage, precision."""
+    from app import qwen
+    judge_system = qwen.render_prompt("judge_extraction_system.jinja")
+    extraction_system = qwen.render_prompt("extraction_system.jinja",
+                                           strokes=list(__import__("app.models").models.STROKES))
+    results = []
+    for i, session in enumerate(snapshot):
+        user = json.dumps({
+            "session_note": session["note"],
+            "system_prompt_used": extraction_system,
+            "extracted_observations": session["observations"],
+        }, indent=2, ensure_ascii=False)
+        try:
+            result = _call_judge(judge_system, user, model)
+            result["session_index"] = i
+            result["lesson"] = session.get("lesson", "?")
+            results.append(result)
+            print(f"  extraction judge: session {i} ({session.get('lesson', '?')}) score={result.get('score', '?')}")
+        except Exception as e:
+            print(f"  extraction judge: session {i} FAILED: {e}")
+            results.append({"session_index": i, "lesson": session.get("lesson", "?"), "error": str(e)})
+    return results
+
+
+def _judge_patterns(snapshot: dict, model: str) -> list[dict]:
+    """Judge pattern matching quality per consolidation run."""
+    from app import qwen
+    judge_system = qwen.render_prompt("judge_pattern_system.jinja")
+    results = []
+    for i, run in enumerate(snapshot):
+        user = json.dumps({
+            "system_prompt_used": run["system_prompt"],
+            "new_observations": "see user_prompt for formatted observations",
+            "existing_patterns": "see user_prompt for formatted patterns",
+            "user_prompt_sent_to_model": run["user_prompt"],
+            "model_output": {
+                "matches": run["parsed_ops"]["matches"],
+                "new_patterns": run["parsed_ops"]["new_patterns"],
+            },
+        }, indent=2, ensure_ascii=False)
+        try:
+            result = _call_judge(judge_system, user, model)
+            result["run_index"] = i
+            result["lesson"] = run.get("lesson", "?")
+            results.append(result)
+            print(f"  pattern judge: run {i} ({run.get('lesson', '?')}) score={result.get('score', '?')}")
+        except Exception as e:
+            print(f"  pattern judge: run {i} FAILED: {e}")
+            results.append({"run_index": i, "lesson": run.get("lesson", "?"), "error": str(e)})
+    return results
+
+
+def _judge_concepts(snapshot: dict, model: str) -> dict:
+    """Judge concept clustering quality."""
+    from app import qwen
+    judge_system = qwen.render_prompt("judge_concept_system.jinja")
+    user = json.dumps({
+        "system_prompt_used": snapshot["system_prompt"],
+        "user_prompt_sent_to_model": snapshot["user_prompt"],
+        "model_output": {
+            "assign": snapshot["parsed_ops"]["assign"],
+            "new_concept": snapshot["parsed_ops"]["new_concept"],
+        },
+    }, indent=2, ensure_ascii=False)
+    try:
+        result = _call_judge(judge_system, user, model)
+        print(f"  concept judge: score={result.get('score', '?')}")
+    except Exception as e:
+        print(f"  concept judge: FAILED: {e}")
+        result = {"error": str(e)}
+    return result
+
+
+def _judge_briefing(snapshot: dict, model: str) -> dict:
+    """Judge briefing quality: groundedness, direction, specificity, structure."""
+    from app import qwen
+    judge_system = qwen.render_prompt("judge_briefing_system.jinja")
+    if snapshot is None:
+        return {"error": "no briefing snapshot"}
+    user = json.dumps({
+        "memory_packet": snapshot["context"],
+        "system_prompt_used": snapshot["system_prompt"],
+        "briefing_text": snapshot["content"],
+    }, indent=2, ensure_ascii=False)
+    try:
+        result = _call_judge(judge_system, user, model)
+        print(f"  briefing judge: score={result.get('score', '?')}")
+    except Exception as e:
+        print(f"  briefing judge: FAILED: {e}")
+        result = {"error": str(e)}
+    return result
+
+
+def cmd_judge(args):
+    """Judge one or all tiers of a snapshot with a stronger model."""
+    aid = args.attempt_id
+    model = args.judge_model
+    tier = args.tier
+
+    judge_results = {}
+
+    if tier in ("extraction", "all"):
+        obs = read_snapshot(aid, "01-observations")
+        if obs:
+            print(f"\n── JUDGING EXTRACTION ({len(obs)} sessions) with {model} ──")
+            judge_results["extraction"] = _judge_extraction(obs, model)
+        else:
+            print("No observation snapshot found.")
+
+    if tier in ("pattern", "all"):
+        runs = read_snapshot(aid, "03-pattern-runs")
+        if runs:
+            print(f"\n── JUDGING PATTERN MATCHING ({len(runs)} runs) with {model} ──")
+            judge_results["patterns"] = _judge_patterns(runs, model)
+        else:
+            print("No pattern-run snapshot found.")
+
+    if tier in ("concept", "all"):
+        cr = read_snapshot(aid, "05-concept-run")
+        if cr:
+            print(f"\n── JUDGING CONCEPT CLUSTERING with {model} ──")
+            judge_results["concepts"] = _judge_concepts(cr, model)
+        else:
+            print("No concept-run snapshot found.")
+
+    if tier in ("briefing", "all"):
+        br = read_snapshot(aid, "07-briefing")
+        if br:
+            print(f"\n── JUDGING BRIEFING with {model} ──")
+            judge_results["briefing"] = _judge_briefing(br, model)
+        else:
+            print("No briefing snapshot found.")
+
+    write_snapshot(aid, "08-judge-results", {
+        "judge_model": model,
+        "tiers_judged": list(judge_results.keys()),
+        "results": judge_results,
+        "judged_at": str(__import__("datetime").datetime.now()),
+    })
+    print(f"\nJudge results saved to {snapshot_dir(aid) / '08-judge-results.json'}")
+
+
 def cmd_gen(args): pass
 def cmd_diff(args): pass
 def cmd_report(args): pass
