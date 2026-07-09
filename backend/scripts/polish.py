@@ -10,6 +10,7 @@ Usage (run from backend/):
 
 import argparse
 import json
+import sqlite3
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -139,7 +140,10 @@ def _wipe_db(conn) -> None:
     conn.execute("PRAGMA foreign_keys=OFF")
     for (t,) in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall():
         conn.execute(f"DELETE FROM {t}")
-    conn.execute("DELETE FROM sqlite_sequence")
+    try:
+        conn.execute("DELETE FROM sqlite_sequence")
+    except sqlite3.OperationalError:
+        pass  # no AUTOINCREMENT columns → sqlite_sequence doesn't exist
     conn.commit()
     conn.execute("PRAGMA foreign_keys=ON")
     dbm.init_db()
