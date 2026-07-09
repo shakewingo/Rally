@@ -22,6 +22,44 @@ SNAPSHOT = ROOT / "data" / "polish" / "snapshots"
 MOCK = ROOT / "data" / "mock"
 SEED = ROOT / "data" / "seed_sessions.jsonl"
 
+PERSONAS = {
+    "beginner-cn": {
+        "skill": "beginner",
+        "language": "Chinese only",
+        "style": "simple observations, lots of fundamental issues, coach's instructions repeated verbatim, some frustration",
+        "focus": "basic stroke mechanics, core stability, footwork fundamentals",
+        "desc": "A beginner (~6 months) taking weekly lessons in China. Notes are simple: mostly repeating what the coach said, occasionally noting a new feeling. Struggles with consistency and often forgets fundamentals from lesson to lesson.",
+    },
+    "intermediate-en": {
+        "skill": "intermediate",
+        "language": "English only",
+        "style": "reflective and analytical, tracks specific mechanisms, notes both problems and breakthroughs, uses technical terms",
+        "focus": "kinetic chain sequencing, spin production, match tactics, serve consistency",
+        "desc": "An intermediate club player (~3 years) who takes lessons bi-weekly and plays matches on weekends. Notes are thoughtful and self-analytical — tracks specific technique work across sessions, notices patterns, celebrates breakthroughs.",
+    },
+    "advanced-en": {
+        "skill": "advanced",
+        "language": "English only",
+        "style": "terse and technical, coach-level vocabulary, focuses on subtle adjustments and match-play patterns",
+        "focus": "shot selection, contact point micro-adjustments, serve variety, competition mental game",
+        "desc": "An advanced tournament player (~10 years) working with a coach on fine-tuning. Notes are brief and specific — one or two key adjustments per session, using precise technical language. Focuses on competition performance and subtle mechanics.",
+    },
+    "intermediate-mixed": {
+        "skill": "intermediate",
+        "language": "mixed Chinese and English",
+        "style": "switches between languages mid-note, uses English for technical terms and Chinese for feelings/metaphors",
+        "focus": "all-court game, backhand development, serve mechanics, match composure",
+        "desc": "A bilingual intermediate player taking lessons in China but consuming international tennis content. Notes mix languages freely — Chinese for body feel and metaphors, English for technical terms picked up from YouTube coaches.",
+    },
+    "minimalist-cn": {
+        "skill": "intermediate",
+        "language": "Chinese only",
+        "style": "ultra-terse, bullet points only, 1-2 characters per point, no elaboration",
+        "focus": "key reminders, no narrative",
+        "desc": "An intermediate player who hates writing. Notes are extremely short: 3-5 bullet points of 2-6 characters each. No context, no narrative, just the bare mechanism cues.",
+    },
+}
+
 
 def snapshot_dir(attempt_id: str) -> Path:
     """Return the attempt's snapshot directory, creating parents if needed."""
@@ -468,8 +506,248 @@ def cmd_judge(args):
     print(f"\nJudge results saved to {snapshot_dir(aid) / '08-judge-results.json'}")
 
 
-def cmd_gen(args): pass
-def cmd_diff(args): pass
+def cmd_gen(args):
+    """Generate mock session data for a specific persona."""
+    from app import qwen, config
+
+    persona_key = args.persona
+    if persona_key not in PERSONAS:
+        available = ", ".join(PERSONAS.keys())
+        raise SystemExit(f"Unknown persona '{persona_key}'. Available: {available}")
+
+    p = PERSONAS[persona_key]
+    count = args.count
+    cadence = args.cadence
+    weeks = max(4, int(count / cadence))
+
+    from datetime import date, timedelta
+    start_date = date.today() - timedelta(weeks=weeks)
+
+    system = qwen.render_prompt("mock_gen_system.jinja")
+    user = qwen.render_prompt(
+        "mock_gen_user.jinja",
+        persona=p["skill"],
+        language=p["language"],
+        cadence=cadence,
+        start_date=start_date.isoformat(),
+        focus_areas=p["focus"],
+        persona_desc=p["desc"],
+        count=count,
+        weeks=weeks,
+    )
+
+    print(f"Generating {count} sessions for persona '{persona_key}' ({p['skill']}, {p['language']})...")
+    reply = qwen.chat(user, system=system, model=config.QWEN_CHAT_MODEL)
+    text = (reply or "").strip()
+
+    # Parse: strip fences, expect JSON array
+    import re
+    fenced = re.match(r"^```(?:json)?\s*(.*?)\s*```$", text, re.DOTALL)
+    if fenced:
+        text = fenced.group(1)
+    try:
+        sessions = json.loads(text)
+    except json.JSONDecodeError as e:
+        raise SystemExit(f"Mock generation returned invalid JSON: {e}\nRaw: {text[:500]}")
+
+    if not isinstance(sessions, list):
+        raise SystemExit(f"Expected JSON array, got {type(sessions).__name__}")
+
+    # Validate and write
+    out_dir = MOCK / persona_key
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_file = out_dir / "sessions.jsonl"
+
+    valid = 0
+    with out_file.open("w") as f:
+        for s in sessions:
+            if not isinstance(s, dict) or "note" not in s:
+                continue
+            if "lesson" not in s:
+                s["lesson"] = valid + 1
+            if "played_at" not in s:
+                # Generate dates following cadence
+                days_offset = int(valid * (7 / cadence))
+                s["played_at"] = (start_date + timedelta(days=days_offset)).isoformat()
+            f.write(json.dumps(s, ensure_ascii=False) + "\n")
+            valid += 1
+
+    print(f"Generated {valid} sessions → {out_file}")
+
+
+# ── Diff helpers ──────────────────────────────────────────────────────────────
+
+
+def _diff_observations(before: list, after: list) -> dict:
+    """Diff observation snapshots: count changes, note differences per session."""
+    changes = []
+    for i, (b_sess, a_sess) in enumerate(zip(before, after)):
+        b_obs = b_sess.get("observations", [])
+        a_obs = a_sess.get("observations", [])
+        if len(b_obs) != len(a_obs):
+            changes.append({
+                "session_index": i,
+                "lesson": b_sess.get("lesson", "?"),
+                "obs_before": len(b_obs),
+                "obs_after": len(a_obs),
+                "delta": len(a_obs) - len(b_obs),
+            })
+        # Compare evidence_types
+        for j, (bo, ao) in enumerate(zip(b_obs, a_obs)):
+            if bo.get("evidence_type") != ao.get("evidence_type"):
+                changes.append({
+                    "session_index": i, "lesson": b_sess.get("lesson", "?"),
+                    "obs_index": j,
+                    "field": "evidence_type",
+                    "before": bo.get("evidence_type"),
+                    "after": ao.get("evidence_type"),
+                })
+            if bo.get("recurrence_marker") != ao.get("recurrence_marker"):
+                changes.append({
+                    "session_index": i, "lesson": b_sess.get("lesson", "?"),
+                    "obs_index": j,
+                    "field": "recurrence_marker",
+                    "before": bo.get("recurrence_marker"),
+                    "after": ao.get("recurrence_marker"),
+                })
+    return {"type": "observations", "changes": changes}
+
+
+def _diff_patterns(before: list, after: list) -> dict:
+    """Diff pattern snapshots: count, severity, status changes."""
+    b_map = {p["id"]: p for p in before}
+    a_map = {p["id"]: p for p in after}
+
+    new_ids = set(a_map) - set(b_map)
+    removed_ids = set(b_map) - set(a_map)
+    common_ids = set(b_map) & set(a_map)
+
+    changes = []
+    if new_ids:
+        changes.append({"new_patterns": len(new_ids),
+                        "details": [{"id": pid, "statement": a_map[pid]["statement"]} for pid in new_ids]})
+    if removed_ids:
+        changes.append({"removed_patterns": len(removed_ids),
+                        "details": [{"id": pid, "statement": b_map[pid]["statement"]} for pid in removed_ids]})
+
+    for pid in common_ids:
+        bp, ap = b_map[pid], a_map[pid]
+        field_changes = {}
+        for field in ("severity", "status", "reinforced_count", "improvement_count",
+                      "relapse_count", "last_change"):
+            bv, av = bp.get(field), ap.get(field)
+            if bv != av:
+                field_changes[field] = {"before": bv, "after": av}
+        if field_changes:
+            changes.append({"pattern_id": pid, "statement": bp["statement"],
+                            "changes": field_changes})
+
+    return {"type": "patterns", "total_before": len(before), "total_after": len(after),
+            "changes": changes}
+
+
+def _diff_concepts(before: list, after: list) -> dict:
+    """Diff concept snapshots: membership, severity, framework changes."""
+    b_ids = {c["id"]: c for c in before}
+    a_ids = {c["id"]: c for c in after}
+
+    new_concepts = [c for c in after if c["id"] not in b_ids]
+    changed = []
+    for cid in set(b_ids) & set(a_ids):
+        bc, ac = b_ids[cid], a_ids[cid]
+        diffs = {}
+        for field in ("severity", "valence_state", "last_change"):
+            if bc.get(field) != ac.get(field):
+                diffs[field] = {"before": bc.get(field), "after": ac.get(field)}
+        b_members = {m["id"] for m in bc.get("members", [])}
+        a_members = {m["id"] for m in ac.get("members", [])}
+        if b_members != a_members:
+            diffs["members"] = {"added": list(a_members - b_members),
+                                "removed": list(b_members - a_members)}
+        if diffs:
+            changed.append({"concept_id": cid, "label": bc["label"], "changes": diffs})
+
+    return {"type": "concepts", "new": [c["label"] for c in new_concepts],
+            "changed": changed}
+
+
+def _diff_scores(before: dict, after: dict) -> dict:
+    """Diff score snapshots: dimension scores, overall, focus."""
+    b_dims = {d["dimension"]: d["score"] for d in before.get("scores", {}).get("dimensions", [])}
+    a_dims = {d["dimension"]: d["score"] for d in after.get("scores", {}).get("dimensions", [])}
+    dim_changes = {}
+    for dim in set(b_dims) | set(a_dims):
+        delta = a_dims.get(dim, 0) - b_dims.get(dim, 0)
+        if abs(delta) > 0.05:
+            dim_changes[dim] = {"before": round(b_dims.get(dim, 0), 1),
+                                "after": round(a_dims.get(dim, 0), 1),
+                                "delta": round(delta, 1)}
+
+    b_focus = before.get("focus", {})
+    a_focus = after.get("focus", {})
+    focus_changed = b_focus != a_focus
+
+    return {"type": "scores",
+            "overall_before": before.get("scores", {}).get("overall"),
+            "overall_after": after.get("scores", {}).get("overall"),
+            "dimension_changes": dim_changes,
+            "focus_changed": focus_changed,
+            "focus_before": b_focus, "focus_after": a_focus}
+
+
+def _diff_briefing(before: dict, after: dict) -> dict:
+    """Diff briefing: content length, judge scores if available."""
+    b_content = before.get("content", "") if before else ""
+    a_content = after.get("content", "") if after else ""
+    return {"type": "briefing",
+            "length_before": len(b_content), "length_after": len(a_content),
+            "content_before": b_content, "content_after": a_content}
+
+
+def cmd_diff(args):
+    """Compare two snapshots and print a structured diff."""
+    before_id, after_id = args.before, args.after
+    tiers = {
+        "observations": ("01-observations", _diff_observations),
+        "patterns": ("02-patterns", _diff_patterns),
+        "pattern_runs": ("03-pattern-runs", None),
+        "concepts": ("04-concepts", _diff_concepts),
+        "scores": ("06-scores", _diff_scores),
+        "briefing": ("07-briefing", _diff_briefing),
+    }
+
+    print(f"── DIFF: {before_id} → {after_id} ──\n")
+    for label, (filename, diff_fn) in tiers.items():
+        b = read_snapshot(before_id, filename)
+        a = read_snapshot(after_id, filename)
+        if b is None and a is None:
+            continue
+        if b is None:
+            print(f"[{label}] new (no baseline)")
+        elif a is None:
+            print(f"[{label}] removed (no post data)")
+        elif diff_fn:
+            result = diff_fn(b, a)
+            # Determine if the result reports any meaningful changes.
+            # Different diff functions use different keys: "changes", "new"/"changed",
+            # "dimension_changes", "focus_changed", or content keys for briefing.
+            meaningful_keys = set(result.keys()) - {"type", "total_before", "total_after"}
+            has_changes = bool(meaningful_keys) and not (
+                # An empty "changes" list with no other keys means no changes.
+                result.get("changes") == [] and
+                not result.get("new") and
+                not result.get("changed") and
+                not result.get("dimension_changes")
+            )
+            if has_changes:
+                print(f"[{label}] {json.dumps(result, indent=2, ensure_ascii=False)}")
+            else:
+                print(f"[{label}] no changes")
+        else:
+            print(f"[{label}] snapshot present (no structural diff)")
+        print()
+
+
 def cmd_report(args): pass
 
 
