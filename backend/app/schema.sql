@@ -72,9 +72,6 @@ CREATE TABLE IF NOT EXISTS concepts (
     severity      REAL NOT NULL DEFAULT 0.5,     -- mean of member pattern severities (resolved→0)
     last_change   TEXT,                           -- latest concept run's event: new | assigned
     created_at    TEXT NOT NULL DEFAULT (datetime('now'))
-    -- valence_state / status are DERIVED ON READ from member patterns
-    -- (memory.list_concepts). severity is recomputed at each slow (concept) run
-    -- so it stays current with the member snapshot.
 );
 
 -- Framework health trend: one snapshot per framework per slow (concept) run.

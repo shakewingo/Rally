@@ -12,9 +12,8 @@ import sqlite3
 from . import config
 from .models import DIMENSIONS, FRAMEWORKS, LIFECYCLE_STATUSES, Change, Status
 
-# ── Module-level helpers (pure, deterministic, unit-testable) ──────────────
-
-
+### ── Module-level helpers ### ──────────────
+ 
 def concept_severity(members: list[dict]) -> float:
     """Mean of member severities; resolved members count as ~0. Empty → 0.0."""
     if not members:
@@ -45,6 +44,12 @@ def framework_band(concepts: list[dict]) -> str:
     return "consolidated"
 
 
+def pick_focus_framework(frameworks: list[dict]) -> dict | None:
+    """Lowest-health framework with a live weakness/regressed band, else None."""
+    live = [f for f in frameworks if f["band"] in ("weakness", "regressed")]
+    return min(live, key=lambda f: f["health"]) if live else None
+
+
 def _pattern_tag(status: str, last_change: str | None, reinforced_count: int) -> str:
     """Scout-Report lifecycle tag (§5). Terminal states (resolved/faded/resolving)
     win over per-run events; otherwise the latest run's last_change is the label."""
@@ -55,11 +60,10 @@ def _pattern_tag(status: str, last_change: str | None, reinforced_count: int) ->
     return Change.REINFORCED if reinforced_count > 1 else Change.NEW
 
 
-# ── Memory: read/query layer ───────────────────────────────────────────────
-
+### ── Memory: read/query layer ### ───────────────────────────────────────────────
 
 class Memory:
-    """Read/query layer over Tier 2 (patterns) and Tier 3 (scores/focus)."""
+    """query/comsume layer over patterns, concepts, framework."""
 
     def __init__(self, conn: sqlite3.Connection):
         self.conn = conn
@@ -116,20 +120,24 @@ class Memory:
         severity is stored in the DB (recomputed at each slow run). valence_state
         and status are derived on read from member lifecycle states.
         """
+        # One query for all docked patterns, grouped by concept in-memory (avoids N+1).
+        members_by_concept: dict[int, list[dict]] = {}
+        for p in self.conn.execute(
+            "SELECT id, statement, dimension, severity, status, last_change, concept_id "
+            "FROM patterns WHERE concept_id IS NOT NULL ORDER BY concept_id, severity DESC, id"
+        ):
+            members_by_concept.setdefault(p["concept_id"], []).append(
+                {"id": p["id"], "statement": p["statement"], "dimension": p["dimension"],
+                 "severity": round(p["severity"], 2), "status": p["status"],
+                 "last_change": p["last_change"]}
+            )
+
         out = []
         for c in self.conn.execute(
             "SELECT id, label, framework, severity, last_change FROM concepts "
             "ORDER BY framework, id"
         ).fetchall():
-            members = [
-                {"id": p["id"], "statement": p["statement"], "dimension": p["dimension"],
-                 "severity": round(p["severity"], 2), "status": p["status"],
-                 "last_change": p["last_change"]}
-                for p in self.conn.execute(
-                    "SELECT id, statement, dimension, severity, status, last_change FROM patterns "
-                    "WHERE concept_id=? ORDER BY severity DESC, id", (c["id"],)
-                )
-            ]
+            members = members_by_concept.get(c["id"], [])
             out.append({
                 "id": c["id"], "label": c["label"], "framework": c["framework"],
                 "severity": round(c["severity"], 2),
@@ -180,18 +188,24 @@ class Memory:
     # ── Focus (cross-axis) ─────────────────────────────────────────────────
 
     def current_focus(self) -> str | None:
-        """Lowest-health framework with a live weakness/regressed concept, else None."""
-        live = [f for f in self.framework_health() if f["band"] in ("weakness", "regressed")]
-        return min(live, key=lambda f: f["health"])["framework"] if live else None
+        """Name of the lowest-health framework with a live weakness/regressed band, else None."""
+        fw = pick_focus_framework(self.framework_health())
+        return fw["framework"] if fw else None
 
-    def get_focus(self) -> dict:
+    def get_focus(self, *, frameworks: list[dict] | None = None,
+                  scores: dict | None = None) -> dict:
         """Dual-axis focus: weakest stroke dimension + lowest-health framework.
 
         Stroke focus = lowest-scoring dimension + its top-2 active patterns.
         Framework focus = lowest-health framework with a live weakness.
-        Returns None for either axis when there is no meaningful signal.
+        Returns None for either axis when there is no meaningful signal. Callers that
+        already hold `framework_health()`/`get_scores()` results pass them in to avoid
+        recomputing them.
         """
-        scores = self.get_scores()
+        if scores is None:
+            scores = self.get_scores()
+        if frameworks is None:
+            frameworks = self.framework_health()
         dims = scores["dimensions"]
         stroke_dim = min(dims, key=lambda d: d["score"]) if dims else None
 
@@ -207,9 +221,7 @@ class Memory:
                 )
             ]
 
-        fw_name = self.current_focus()
-        frameworks = self.framework_health()
-        fw = next((f for f in frameworks if f["framework"] == fw_name), None)
+        fw = pick_focus_framework(frameworks)
 
         return {
             "stroke": {
@@ -234,9 +246,11 @@ class Memory:
         regardless of history length.
         """
         patterns = self.list_patterns()
+        frameworks = self.framework_health()
+        scores = self.get_scores()
 
         return {
-            "focus": self.get_focus(),
+            "focus": self.get_focus(frameworks=frameworks, scores=scores),
             "frameworks": [
                 {"framework": f["framework"], "health": f["health"], "band": f["band"],
                  "trend": f["trend"], "concepts": [
@@ -244,9 +258,9 @@ class Memory:
                       "severity": c["severity"]}
                      for c in f["concepts"]
                  ]}
-                for f in self.framework_health()
+                for f in frameworks
             ],
-            "scores": self.get_scores()["dimensions"],
+            "scores": scores["dimensions"],
             "patterns": {
                 "active": [
                     {"statement": p["statement"], "dimension": p["dimension"],
@@ -270,11 +284,22 @@ class Memory:
 
     def _latest_delta(self, table: str, key_col: str, val_col: str,
                       keys: tuple[str, ...]) -> dict[str, float]:
-        """Latest-minus-previous delta for each key in a history table (0.0 if <2 rows)."""
+        """Latest-minus-previous delta for each key in a history table (0.0 if <2 rows).
+
+        Single window-function query fetches the two most-recent rows per key; the
+        delta is computed in-memory (avoids one query per key).
+        """
+        latest: dict[str, list[float]] = {}
+        for r in self.conn.execute(
+            f"SELECT {key_col} AS k, {val_col} AS v FROM ("
+            f"  SELECT {key_col}, {val_col}, "
+            f"    ROW_NUMBER() OVER (PARTITION BY {key_col} ORDER BY id DESC) AS rn "
+            f"  FROM {table}"
+            f") WHERE rn <= 2 ORDER BY {key_col}, rn"
+        ):
+            latest.setdefault(r["k"], []).append(r["v"])
         out: dict[str, float] = {}
         for k in keys:
-            rows = self.conn.execute(
-                f"SELECT {val_col} FROM {table} WHERE {key_col}=? ORDER BY id DESC LIMIT 2", (k,)
-            ).fetchall()
-            out[k] = round(rows[0][val_col] - rows[1][val_col], 1) if len(rows) >= 2 else 0.0
+            vals = latest.get(k, [])
+            out[k] = round(vals[0] - vals[1], 1) if len(vals) >= 2 else 0.0
         return out
