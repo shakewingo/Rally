@@ -44,9 +44,9 @@ def chat(
 ) -> str:
     """Single-turn chat completion; returns the text content.
 
-    Thinking mode is OFF by default: Qwen3 models otherwise burn ~1-2k hidden
-    reasoning tokens per call (~35s and ~75x the output cost for short replies).
-    Pass thinking=True only where reasoning quality is worth that.
+    Temperature is pinned at 0.1 for reproducibility (was 1.0 default, which caused
+    high output variance across runs). Pass thinking=True for structured tasks where
+    chain-of-thought reasoning quality is worth the ~35s latency cost.
     """
     messages = []
     if system:
@@ -55,6 +55,7 @@ def chat(
     completion = client().chat.completions.create(
         model=model or config.QWEN_CHAT_MODEL,
         messages=messages,
+        temperature=0.1,
         extra_body={"enable_thinking": thinking},
     )
     return completion.choices[0].message.content
