@@ -1,22 +1,26 @@
 import type { Consolidation, Observation, Session } from '../types'
-import { DIFF_ORDER, TAG_STYLE, dimLabel } from '../types'
+import { DIFF_ORDER, TAG_STYLE, dimLabel, tagLabel } from '../types'
+import { useTranslate } from '../useTranslate'
+import { useLang } from '../LangContext'
 
 function DiffTags({ c }: { c: Consolidation }) {
+  const t = useTranslate()
+  const { lang } = useLang()
   const shown = DIFF_ORDER.filter((k) => c[k] > 0)
   if (shown.length === 0) {
-    return <span className="chip" style={{ color: 'var(--faint)', fontWeight: 500 }}>no memory change</span>
+    return <span className="chip" style={{ color: 'var(--faint)', fontWeight: 500 }}>{t('no memory change')}</span>
   }
   return (
     <div className="flex flex-wrap gap-1.5">
       {shown.map((k) => {
-        const t = TAG_STYLE[k]
+        const style = TAG_STYLE[k]
         return (
           <span
             key={k}
             className="chip"
-            style={{ color: t.ink, background: t.bg, padding: '2px 7px', borderRadius: 5 }}
+            style={{ color: style.ink, background: style.bg, padding: '2px 7px', borderRadius: 5 }}
           >
-            {c[k]} {t.label}
+            {c[k]} {tagLabel(k, lang)}
           </span>
         )
       })}
@@ -25,10 +29,12 @@ function DiffTags({ c }: { c: Consolidation }) {
 }
 
 function ObservationLine({ o }: { o: Observation }) {
+  const t = useTranslate()
+  const { lang } = useLang()
   const clauses = [
-    o.situation && `situation: ${o.situation}`,
-    o.outcome && `outcome: ${o.outcome}`,
-    o.error_pattern && `error: ${o.error_pattern}`,
+    o.situation && `${t('situation')}: ${t(o.situation)}`,
+    o.outcome && `${t('outcome')}: ${t(o.outcome)}`,
+    o.error_pattern && `${t('error')}: ${t(o.error_pattern)}`,
   ].filter(Boolean)
   return (
     <li className="caption leading-snug" style={{ color: '#5c554b' }}>
@@ -37,17 +43,18 @@ function ObservationLine({ o }: { o: Observation }) {
           {o.source_ref}
         </span>
       )}
-      <span className="font-medium">{dimLabel(o.stroke)}</span>
+      <span className="font-medium">{dimLabel(o.stroke, lang)}</span>
       {clauses.length > 0 && <span> — {clauses.join('; ')}</span>}
     </li>
   )
 }
 
 function Observations({ items }: { items: Observation[] }) {
+  const t = useTranslate()
   if (items.length === 0) return null
   return (
     <div className="mt-2">
-      <p className="eyebrow mb-1">what Rally noticed</p>
+      <p className="eyebrow mb-1">{t('what Rally noticed')}</p>
       <ul className="space-y-1">
         {items.map((o) => (
           <ObservationLine key={o.id} o={o} />
@@ -58,6 +65,7 @@ function Observations({ items }: { items: Observation[] }) {
 }
 
 function JournalEntry({ s }: { s: Session }) {
+  const t = useTranslate()
   return (
     <li className="relative pl-5">
       <span
@@ -73,7 +81,7 @@ function JournalEntry({ s }: { s: Session }) {
             className="chip"
             style={{ color: '#9a8757', background: '#f4efe2', padding: '2px 7px', borderRadius: 5 }}
           >
-            saved · analysis pending
+            {t('saved · analysis pending')}
           </span>
         )}
       </div>
@@ -97,16 +105,17 @@ function JournalEntry({ s }: { s: Session }) {
 }
 
 export default function Journal({ sessions }: { sessions: Session[] }) {
+  const t = useTranslate()
   return (
     <div className="card p-6 rise flex flex-col lg:h-full lg:min-h-0" style={{ animationDelay: '320ms' }}>
       <div className="flex items-baseline justify-between gap-3 shrink-0">
         <div>
-          <h2 className="heading">Journal</h2>
-          <p className="caption mt-0.5">your notes, and what Rally noticed each time</p>
+          <h2 className="heading">{t('Journal')}</h2>
+          <p className="caption mt-0.5">{t('your notes, and what Rally noticed each time')}</p>
         </div>
         {sessions.length > 0 && (
           <div className="eyebrow shrink-0">
-            {sessions.length} {sessions.length === 1 ? 'entry' : 'entries'}
+            {sessions.length} {sessions.length === 1 ? t('entry') : t('entries')}
           </div>
         )}
       </div>
@@ -114,7 +123,7 @@ export default function Journal({ sessions }: { sessions: Session[] }) {
       <div className="mt-5 flex-1 lg:min-h-0 overflow-y-auto pr-1 -mr-2">
         {sessions.length === 0 ? (
           <p className="caption">
-            No sessions yet — log your first one to start the record.
+            {t('No sessions yet — log your first one to start the record.')}
           </p>
         ) : (
           <ul className="space-y-5" style={{ borderLeft: '1px solid var(--line)', marginLeft: '3px' }}>

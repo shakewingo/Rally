@@ -114,6 +114,11 @@ export interface Briefing {
 // The six dimensions, in radar order (top, then clockwise).
 export const DIM_ORDER = ['forehand', 'backhand', 'slice', 'volley', 'serve', 'competition']
 
+// UI language for the bilingual toggle. Fixed enum labels below resolve through
+// a static Chinese dictionary (instant, deterministic tennis terminology); free
+// AI prose is translated separately via the useTranslate() Google path.
+export type Lang = 'en' | 'zh'
+
 const DIM_LABEL: Record<string, string> = {
   forehand: 'Forehand',
   backhand: 'Backhand',
@@ -123,7 +128,19 @@ const DIM_LABEL: Record<string, string> = {
   competition: 'Match',
   general: 'General',
 }
-export const dimLabel = (d: string) => DIM_LABEL[d] ?? d.charAt(0).toUpperCase() + d.slice(1)
+const DIM_LABEL_ZH: Record<string, string> = {
+  forehand: '正手',
+  backhand: '反手',
+  slice: '切削',
+  volley: '截击',
+  serve: '发球',
+  competition: '比赛',
+  general: '综合',
+}
+export const dimLabel = (d: string, lang: Lang = 'en') =>
+  lang === 'zh'
+    ? (DIM_LABEL_ZH[d] ?? DIM_LABEL[d] ?? d)
+    : (DIM_LABEL[d] ?? d.charAt(0).toUpperCase() + d.slice(1))
 
 // Framework (mechanism-axis) slugs → readable labels. `focus` is now a framework key.
 const FRAMEWORK_LABEL: Record<string, string> = {
@@ -133,11 +150,21 @@ const FRAMEWORK_LABEL: Record<string, string> = {
   contact_timing: 'Contact & timing',
   serve_mechanics: 'Serve mechanics',
 }
-export const frameworkLabel = (f: string) =>
-  FRAMEWORK_LABEL[f] ?? f.replace(/_/g, ' ').replace(/^\w/, (c) => c.toUpperCase())
+const FRAMEWORK_LABEL_ZH: Record<string, string> = {
+  trunk_stability: '躯干稳定性',
+  kinetic_chain: '动力链',
+  footwork_positioning: '步法与站位',
+  contact_timing: '触球与时机',
+  serve_mechanics: '发球力学',
+}
+export const frameworkLabel = (f: string, lang: Lang = 'en') =>
+  lang === 'zh'
+    ? (FRAMEWORK_LABEL_ZH[f] ?? FRAMEWORK_LABEL[f] ?? f.replace(/_/g, ' '))
+    : (FRAMEWORK_LABEL[f] ?? f.replace(/_/g, ' ').replace(/^\w/, (c) => c.toUpperCase()))
 
-// Concept slug → readable label (framework-axis middle tier). Falls back to a
-// de-slugged Title Case, so unseen concepts still render sensibly.
+// Concept slug → readable label (framework-axis middle tier). Concepts are an
+// open, emergent set (no fixed dictionary), so the Chinese rendering is left to
+// the AI-prose translation path (useTranslate); here we only de-slug for display.
 export const conceptLabel = (c: string) =>
   c.replace(/_/g, ' ').replace(/^\w/, (ch) => ch.toUpperCase())
 
@@ -148,8 +175,17 @@ const BAND_COLOR: Record<string, string> = {
   weakness: 'var(--amber)',
   regressed: 'var(--clay)',
 }
+const BAND_LABEL_ZH: Record<string, string> = {
+  consolidated: '稳定',
+  improving: '改善中',
+  weakness: '薄弱',
+  regressed: '退步',
+}
 export const bandColor = (band: string) => BAND_COLOR[band] ?? 'var(--faint)'
-export const bandLabel = (band: string) => band.charAt(0).toUpperCase() + band.slice(1)
+export const bandLabel = (band: string, lang: Lang = 'en') =>
+  lang === 'zh'
+    ? (BAND_LABEL_ZH[band] ?? band)
+    : band.charAt(0).toUpperCase() + band.slice(1)
 
 // Signed-delta rendering — shared by the radar vertex chips (stroke deltas) and
 // the framework trend arrows.
@@ -167,17 +203,21 @@ export function deltaStr(delta: number): string {
 
 // Lifecycle tag → { label, ink, bg }. One table for every Change/Tag value —
 // shared by the Scout Report badges (Tag) and the Journal diff chips (Consolidation).
-export const TAG_STYLE: Record<string, { label: string; ink: string; bg: string }> = {
-  new: { label: 'new', ink: '#3a5fc4', bg: '#eaeff8' },
-  reinforced: { label: 'strengthened', ink: '#3f8a5e', bg: '#edf4ee' },
-  improving: { label: 'improving', ink: '#3f8a5e', bg: '#edf4ee' },
-  resolving: { label: 'resolving', ink: '#3f8a5e', bg: '#edf4ee' },
-  resolved: { label: 'resolved', ink: '#3f8a5e', bg: '#e6f1ea' },
-  relapsed: { label: 'relapsed', ink: '#b0553f', bg: '#f6e7e1' },
-  reactivated: { label: 'reactivated', ink: '#b07a3f', bg: '#f4ecdf' },
-  fading: { label: 'fading', ink: '#9a8757', bg: '#f4efe2' },
-  faded: { label: 'faded', ink: '#a8a29e', bg: '#f0ece4' },
+export const TAG_STYLE: Record<string, { label: string; labelZh: string; ink: string; bg: string }> = {
+  new: { label: 'new', labelZh: '新', ink: '#3a5fc4', bg: '#eaeff8' },
+  reinforced: { label: 'strengthened', labelZh: '加强', ink: '#3f8a5e', bg: '#edf4ee' },
+  improving: { label: 'improving', labelZh: '改善', ink: '#3f8a5e', bg: '#edf4ee' },
+  resolving: { label: 'resolving', labelZh: '好转', ink: '#3f8a5e', bg: '#edf4ee' },
+  resolved: { label: 'resolved', labelZh: '已解决', ink: '#3f8a5e', bg: '#e6f1ea' },
+  relapsed: { label: 'relapsed', labelZh: '复发', ink: '#b0553f', bg: '#f6e7e1' },
+  reactivated: { label: 'reactivated', labelZh: '重新激活', ink: '#b07a3f', bg: '#f4ecdf' },
+  fading: { label: 'fading', labelZh: '消退', ink: '#9a8757', bg: '#f4efe2' },
+  faded: { label: 'faded', labelZh: '已消退', ink: '#a8a29e', bg: '#f0ece4' },
 }
+
+// Lifecycle tag → localized short label (Scout Report badges + Journal diff chips).
+export const tagLabel = (tag: string, lang: Lang = 'en') =>
+  lang === 'zh' ? (TAG_STYLE[tag]?.labelZh ?? tag) : (TAG_STYLE[tag]?.label ?? tag)
 
 // Journal diff chips, in display order — the Change events a consolidation reports.
 export const DIFF_ORDER: (keyof Consolidation)[] = [
