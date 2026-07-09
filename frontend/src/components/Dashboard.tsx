@@ -3,6 +3,8 @@ import type { Dim, Focus, Framework, Scores } from '../types'
 import {
   DIM_ORDER, bandColor, bandLabel, conceptLabel, deltaColor, deltaStr, dimLabel, frameworkLabel,
 } from '../types'
+import { useTranslate } from '../useTranslate'
+import { useLang } from '../LangContext'
 
 // ---- Radar (custom SVG hexagon; full aesthetic control) ----
 
@@ -16,6 +18,7 @@ function point(i: number, radius: number): [number, number] {
 }
 
 function Radar({ dims }: { dims: Dim[] }) {
+  const { lang } = useLang()
   const byName = Object.fromEntries(dims.map((d) => [d.dimension, d]))
   const rings = [0.25, 0.5, 0.75, 1].map((lvl) =>
     DIM_ORDER.map((_, i) => point(i, R * lvl).join(',')).join(' '),
@@ -48,7 +51,7 @@ function Radar({ dims }: { dims: Dim[] }) {
         const d = byName[name]
         return (
           <text key={name} x={x} y={y} textAnchor="middle" dominantBaseline="middle">
-            <tspan x={x} dy="-0.5em" className="radar-label">{dimLabel(name)}</tspan>
+            <tspan x={x} dy="-0.5em" className="radar-label">{dimLabel(name, lang)}</tspan>
             <tspan x={x} dy="1.1em" className="radar-label" style={{ color: 'var(--ink)', letterSpacing: 0 }}>
               {(d?.score ?? 0).toFixed(0)}
             </tspan>
@@ -91,12 +94,13 @@ function Ring({ value, size = 58, stroke = 6, color = 'var(--green)', label }: {
 // ---- Band / valence chip ----
 
 function BandChip({ band }: { band: string }) {
+  const { lang } = useLang()
   return (
     <span
       className="chip shrink-0"
       style={{ color: bandColor(band), background: '#00000008', padding: '2px 7px', borderRadius: 6 }}
     >
-      {bandLabel(band)}
+      {bandLabel(band, lang)}
     </span>
   )
 }
@@ -104,6 +108,8 @@ function BandChip({ band }: { band: string }) {
 // ---- Framework row (health bar + trend + band, expandable to concepts) ----
 
 function FrameworkRow({ f }: { f: Framework }) {
+  const t = useTranslate()
+  const { lang } = useLang()
   const [open, setOpen] = useState(false)
   const color = bandColor(f.band)
   const hasConcepts = f.concepts.length > 0
@@ -118,9 +124,9 @@ function FrameworkRow({ f }: { f: Framework }) {
         aria-expanded={open}
       >
         <div className="flex items-center gap-2">
-          <span className="body font-medium flex-1 truncate">{frameworkLabel(f.framework)}</span>
+          <span className="body font-medium flex-1 truncate">{frameworkLabel(f.framework, lang)}</span>
           {hasConcepts ? <BandChip band={f.band} /> : (
-            <span className="chip" style={{ color: 'var(--faint)', fontWeight: 500 }}>no concepts yet</span>
+            <span className="chip" style={{ color: 'var(--faint)', fontWeight: 500 }}>{t('no concepts yet')}</span>
           )}
           {hasConcepts && (
             <span className="chip w-3 text-center" style={{ color: 'var(--faint)' }}>
@@ -145,9 +151,9 @@ function FrameworkRow({ f }: { f: Framework }) {
         <div className="mt-2 ml-1 pl-3 space-y-1.5" style={{ borderLeft: '1px solid var(--line)' }}>
           {f.concepts.map((c) => (
             <div key={c.label} className="flex items-center gap-2">
-              <span className="caption flex-1 truncate">{conceptLabel(c.label)}</span>
+              <span className="caption flex-1 truncate">{t(conceptLabel(c.label))}</span>
               <span className="chip" style={{ color: bandColor(c.valence_state) }}>
-                {bandLabel(c.valence_state)}
+                {bandLabel(c.valence_state, lang)}
               </span>
               <span className="chip tabular-nums" style={{ color: 'var(--faint)', fontWeight: 500, minWidth: 26 }}>
                 {c.severity.toFixed(2)}
@@ -163,36 +169,38 @@ function FrameworkRow({ f }: { f: Framework }) {
 // ---- Current focus (framework hero + weakest stroke + why) ----
 
 function CurrentFocus({ focus }: { focus: Focus | null }) {
+  const t = useTranslate()
+  const { lang } = useLang()
   const hasFocus = focus?.framework || focus?.stroke
   return (
     <div className="mt-5 pt-4" style={{ borderTop: '1px solid var(--line)' }}>
-      <div className="eyebrow" style={{ color: 'var(--blue)' }}>Current focus</div>
+      <div className="eyebrow" style={{ color: 'var(--blue)' }}>{t('Current focus')}</div>
       {hasFocus ? (
         <div className="mt-2 space-y-3">
           {focus?.framework && (
             <div>
               <div className="body font-semibold leading-tight">
-                {frameworkLabel(focus.framework.framework)}
+                {frameworkLabel(focus.framework.framework, lang)}
               </div>
               <div className="chip mt-0.5" style={{ color: bandColor(focus.framework.band), fontWeight: 500 }}>
-                health {Math.round(focus.framework.health)} · {focus.framework.band}
+                {t('health')} {Math.round(focus.framework.health)} · {bandLabel(focus.framework.band, lang)}
               </div>
             </div>
           )}
           {focus?.stroke && (
             <div>
               <div className="body font-semibold leading-tight">
-                {dimLabel(focus.stroke.dimension)}
+                {dimLabel(focus.stroke.dimension, lang)}
               </div>
               <div className="chip mt-0.5" style={{ color: 'var(--muted)', fontWeight: 500 }}>
-                score {focus.stroke.score.toFixed(1)} · weakest stroke
+                {t('score')} {focus.stroke.score.toFixed(1)} · {t('weakest stroke')}
               </div>
               {focus.stroke.top_patterns.length > 0 && (
                 <ul className="mt-1.5 space-y-0.5">
                   {focus.stroke.top_patterns.slice(0, 2).map((p, i) => (
                     <li key={i} className="caption flex gap-1.5">
                       <span style={{ color: 'var(--faint)' }}>•</span>
-                      <span>{p.statement}</span>
+                      <span>{t(p.statement)}</span>
                     </li>
                   ))}
                 </ul>
@@ -202,9 +210,9 @@ function CurrentFocus({ focus }: { focus: Focus | null }) {
         </div>
       ) : (
         <>
-          <div className="body font-semibold mt-1">No clear focus yet</div>
+          <div className="body font-semibold mt-1">{t('No clear focus yet')}</div>
           <div className="caption mt-0.5">
-            Appears once a weakness spans multiple strokes. Keep logging.
+            {t('Appears once a weakness spans multiple strokes. Keep logging.')}
           </div>
         </>
       )}
@@ -217,18 +225,19 @@ function CurrentFocus({ focus }: { focus: Focus | null }) {
 export default function Dashboard(
   { scores, focus, frameworks }: { scores: Scores; focus: Focus | null; frameworks: Framework[] },
 ) {
+  const t = useTranslate()
   return (
     <section className="space-y-3">
-      <div className="eyebrow">At a Glance</div>
+      <div className="eyebrow">{t('At a Glance')}</div>
       <div className="grid gap-4 lg:grid-cols-2">
       <div className="card p-6 rise" style={{ animationDelay: '40ms' }}>
         <div className="flex items-start justify-between">
           <div>
             <div className="accent-bar" style={{ background: 'var(--green)' }} />
-            <h2 className="heading mt-2">Stroke Scores</h2>
-            <p className="caption mt-0.5">six dimensions, scored 0–100</p>
+            <h2 className="heading mt-2">{t('Stroke Scores')}</h2>
+            <p className="caption mt-0.5">{t('six dimensions, scored 0–100')}</p>
           </div>
-          <Ring value={scores.overall} size={62} label="overall" />
+          <Ring value={scores.overall} size={62} label={t('overall')} />
         </div>
         <Radar dims={scores.dimensions} />
       </div>
@@ -237,14 +246,14 @@ export default function Dashboard(
         <div className="flex items-start justify-between">
           <div>
             <div className="accent-bar" style={{ background: 'var(--blue)' }} />
-            <h2 className="heading mt-2">Framework Health</h2>
-            <p className="caption mt-0.5">how your mechanics hold up across every stroke</p>
+            <h2 className="heading mt-2">{t('Framework Health')}</h2>
+            <p className="caption mt-0.5">{t('how your mechanics hold up across every stroke')}</p>
           </div>
           <div className="text-right">
-            <div className="eyebrow">Streak</div>
+            <div className="eyebrow">{t('Streak')}</div>
             <div className="mt-1 flex items-baseline gap-1 justify-end">
               <span className="display">{scores.streak}</span>
-              <span className="caption">wk</span>
+              <span className="caption">{t('wk')}</span>
             </div>
           </div>
         </div>
@@ -252,7 +261,7 @@ export default function Dashboard(
         <div className="mt-5 space-y-3.5 flex-1">
           {frameworks.length === 0 ? (
             <p className="caption">
-              Rally builds these pillars as it spots patterns across your strokes. Keep logging.
+              {t('Rally builds these pillars as it spots patterns across your strokes. Keep logging.')}
             </p>
           ) : (
             frameworks.map((f) => <FrameworkRow key={f.framework} f={f} />)

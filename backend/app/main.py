@@ -183,6 +183,85 @@ def read_briefing(agent: MemoryAgent = Depends(get_agent)):
     return agent.latest_brief()
 
 
+# ---- Translation proxy (CORS workaround) -----------------------------------------
+
+GOOGLE_TRANSLATE_URL = "https://translate.googleapis.com/translate_a/single"
+
+
+class TranslateIn(BaseModel):
+    texts: list[str]
+
+
+@app.post("/api/translate")
+def translate(body: TranslateIn):
+    """Proxy to Google Translate API. Uses urllib + ThreadPoolExecutor for speed."""
+    import json
+    import urllib.request
+    import urllib.parse
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+
+    texts = body.texts
+    if not texts:
+        return {"translations": []}
+
+    sep = "\n\n---\n\n"
+
+    def _call(text: str, retries: int = 2) -> str:
+        params = urllib.parse.urlencode({
+            "client": "gtx", "sl": "auto", "tl": "zh", "dt": "t", "q": text,
+        })
+        url = f"{GOOGLE_TRANSLATE_URL}?{params}"
+        for attempt in range(retries + 1):
+            try:
+                with urllib.request.urlopen(url, timeout=10) as resp:
+                    data = json.loads(resp.read())
+                    # Google returns per-sentence entries; join all for full text.
+                    return ''.join(s[0] for s in data[0] if s[0]) if data[0] else text
+            except Exception:
+                if attempt == retries:
+                    return text
+        return text
+
+    # Split into chunks of ~4000 chars
+    chunks: list[tuple[list[str], list[int]]] = []
+    current_chunk: list[str] = []
+    current_indices: list[int] = []
+    current_len = 0
+
+    for i, text in enumerate(texts):
+        if current_len + len(text) > 4000 and current_chunk:
+            chunks.append((current_chunk, current_indices))
+            current_chunk = []
+            current_indices = []
+            current_len = 0
+        current_chunk.append(text)
+        current_indices.append(i)
+        current_len += len(text)
+    if current_chunk:
+        chunks.append((current_chunk, current_indices))
+
+    results: dict[int, str] = {}
+
+    def _do_chunk(chunk: list[str], indices: list[int]) -> None:
+        joined = sep.join(chunk)
+        translated = _call(joined)
+        parts = [p.strip() for p in translated.split(sep)]
+        if len(parts) == len(chunk):
+            for i, part in zip(indices, parts):
+                results[i] = part
+        else:
+            for i, text in zip(indices, chunk):
+                results[i] = _call(text)
+
+    # Use at most 3 concurrent workers to avoid rate limiting
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        futures = [pool.submit(_do_chunk, c, idx) for c, idx in chunks]
+        for future in as_completed(futures):
+            future.result()  # exceptions already handled in _call
+
+    return {"translations": [results.get(i, text) for i, text in enumerate(texts)]}
+
+
 # ---- Static frontend (production) -------------------------------------------------
 # In dev the Vite server proxies /api to us; in prod we serve frontend/dist ourselves.
 if config.FRONTEND_DIST.is_dir():
