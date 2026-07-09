@@ -31,7 +31,7 @@ def test_post_and_get_briefing(client, monkeypatch):
     monkeypatch.setattr(qwen, "chat", _fake_brief)
     posted = client.post("/api/briefing").json()
     assert posted["content"].startswith("Focus on your backhand")
-    assert posted["grounded_in"]["patterns"][0]["statement"] == "Backhand slice floats long"
+    assert posted["grounded_in"]["patterns"]["active"][0]["statement"] == "Backhand slice floats long"
 
     got = client.get("/api/briefing").json()
     assert got["briefing_id"] == posted["briefing_id"]
@@ -47,7 +47,8 @@ def test_briefing_on_thin_memory(client, monkeypatch):
     monkeypatch.setattr(qwen, "chat", _fake_brief)
     body = client.post("/api/briefing").json()
     assert body["content"]
-    assert body["grounded_in"]["focus"] is None
+    assert body["grounded_in"]["focus"]["framework"] is None   # no concepts → no framework focus
+    assert body["grounded_in"]["focus"]["stroke"] is not None      # stroke focus always present
     assert len(body["grounded_in"]["scores"]) == 6
 
 

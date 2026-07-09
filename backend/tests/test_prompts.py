@@ -49,8 +49,12 @@ def test_video_prompt_documents_valence_fields():
 
 
 def test_briefing_user_omits_raw_notes():
-    ctx = {"overall": 50.0, "focus": None, "patterns": [], "resolved": [],
-           "scores": [{"dimension": "serve", "score": 50.0, "delta": 0.0}]}
+    ctx = {
+        "focus": {"stroke": None, "framework": None},
+        "frameworks": [],
+        "patterns": {"active": [], "resolved": [], "relapsed": []},
+        "scores": [{"dimension": "serve", "score": 50.0, "delta": 0.0}],
+    }
     out = qwen.render_prompt("briefing_user.jinja", ctx=ctx)
     assert "memory is still thin" in out
     assert "serve: 50.0" in out

@@ -1,21 +1,36 @@
-Overall score: {{ ctx.overall }}/100
-Current focus: {{ ctx.focus or 'none yet' }}
+Focus: {{ ctx.focus.framework.framework if ctx.focus.framework else 'none yet' }} (health {{ ctx.focus.framework.health if ctx.focus.framework else '—' }})
+Stroke focus: {{ ctx.focus.stroke.dimension if ctx.focus.stroke else '—' }} (score {{ ctx.focus.stroke.score if ctx.focus.stroke else '—' }})
 
-PATTERNS (strongest first):
-{% for p in ctx.patterns %}
-- [{{ p.dimension }}] {{ p.statement }} (seen {{ p.seen }}x, severity {{ p.severity }})
-{% else %}
-- (none yet - memory is still thin)
+FRAMEWORK LANDSCAPE (health 0-100, higher = better):
+{% for f in ctx.frameworks %}
+- {{ f.framework }}: {{ f.health }} ({{ f.band }}, trend {{ '+' if f.trend > 0 else '' }}{{ f.trend }})
+  {% for c in f.concepts %}
+  - [{{ c.valence_state }}] {{ c.label }} (severity {{ c.severity }})
+  {% endfor %}
 {% endfor %}
 
 DIMENSION SCORES (0-100, change vs last session):
 {% for s in ctx.scores %}
 - {{ s.dimension }}: {{ s.score }} ({{ 'up' if s.delta > 0 else ('down' if s.delta < 0 else 'flat') }} {{ s.delta|abs }})
 {% endfor %}
-{% if ctx.resolved %}
+
+ACTIVE PATTERNS (strongest first):
+{% for p in ctx.patterns.active %}
+- [{{ p.dimension }}] {{ p.statement }} (seen {{ p.seen }}x, severity {{ p.severity }})
+{% else %}
+- (none yet - memory is still thin)
+{% endfor %}
+{% if ctx.patterns.resolved %}
 
 RESOLVED (fixed weaknesses - wins to celebrate):
-{% for r in ctx.resolved %}
+{% for r in ctx.patterns.resolved %}
 - [{{ r.dimension }}] {{ r.statement }}
+{% endfor %}
+{% endif %}
+{% if ctx.patterns.relapsed %}
+
+RELAPSED (regressions - things that came back):
+{% for r in ctx.patterns.relapsed %}
+- [{{ r.dimension }}] {{ r.statement }} (severity {{ r.severity }})
 {% endfor %}
 {% endif %}

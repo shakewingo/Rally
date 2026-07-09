@@ -50,7 +50,6 @@ STRENGTHEN_BOOST = 0.3      # severity += BOOST × (1 − severity)
 FADE_FLOOR = 0.25           # severity below this → status 'faded'
 NEW_PATTERN_SEVERITY = 0.5  # a fresh pattern's starting severity
 EWMA_ALPHA = 0.35           # score ← ALPHA × rating + (1 − ALPHA) × score
-FOCUS_MIN_SEVERITY = 0.6    # focus = lowest score with an active pattern ≥ this
 
 # --- State machine gates (redesign §5.4) ---
 RESOLVE_IMPROVEMENTS_K = 2   # improvements to confirm a weakness resolved

@@ -62,7 +62,9 @@ def report(agent: MemoryAgent) -> None:
             print(f"        - ({m['dimension']}) {m['statement']}")
 
     sc = agent.memory.get_scores()
-    print(f"\n── SCORES ──  overall={sc['overall']}  focus={sc['focus']}  streak={agent.episodes.week_streak()}")
+    focus = agent.memory.get_focus()
+    print(f"\n── SCORES ──  overall={sc['overall']}  streak={agent.episodes.week_streak()}")
+    print(f"── FOCUS ──  stroke={focus['stroke']}  framework={focus['framework']}")
     for d in sc["dimensions"]:
         print(f"    {d['dimension']:11} {d['score']:.1f} (Δ{d['delta']:+.1f})")
 

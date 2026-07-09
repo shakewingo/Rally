@@ -192,7 +192,7 @@ def test_get_scores_overall_mean_and_no_focus(conn):
     s = Memory(conn).get_scores()
     assert len(s["dimensions"]) == 6
     assert s["overall"] == 50.0
-    assert s["focus"] is None
+    assert "focus" not in s  # focus moved to its own endpoint (get_focus)
     assert s["dimensions"][0]["delta"] == 0.0
 
 

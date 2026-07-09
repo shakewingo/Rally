@@ -159,10 +159,16 @@ def get_patterns(include_faded: bool = False, agent: MemoryAgent = Depends(get_a
 
 @app.get("/api/scores")
 def get_scores(agent: MemoryAgent = Depends(get_agent)):
-    """Dashboard: six dimension scores + overall + current focus + weekly streak."""
+    """Dashboard: six dimension scores + overall + weekly streak."""
     scores = agent.memory.get_scores()
     scores["streak"] = agent.episodes.week_streak()
     return scores
+
+
+@app.get("/api/focus")
+def get_focus(agent: MemoryAgent = Depends(get_agent)):
+    """Dual-axis focus: weakest stroke dimension + lowest-health framework."""
+    return agent.memory.get_focus()
 
 
 @app.post("/api/briefing")

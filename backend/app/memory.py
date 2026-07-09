@@ -100,7 +100,7 @@ class Memory:
         return out
 
     def get_scores(self) -> dict:
-        """Six dimension scores (each with its delta vs last session) + overall + current focus."""
+        """Six dimension scores (each with its delta vs last session) + overall."""
         rows = self.conn.execute(
             "SELECT dimension, score FROM dimension_scores ORDER BY dimension"
         ).fetchall()
@@ -111,7 +111,7 @@ class Memory:
             for r in rows
         ]
         overall = round(sum(d["score"] for d in dims) / len(dims), 1) if dims else 0.0
-        return {"dimensions": dims, "overall": overall, "focus": self.current_focus()}
+        return {"dimensions": dims, "overall": overall}
 
     def current_focus(self) -> str | None:
         """Root-cause framework: the lowest-health framework that still has a live
@@ -119,6 +119,47 @@ class Memory:
         patterns are `general`, so that returned None; the limiter lives on the framework axis."""
         live = [f for f in self.framework_health() if f["band"] in ("weakness", "regressed")]
         return min(live, key=lambda f: f["health"])["framework"] if live else None
+
+    def get_focus(self) -> dict:
+        """Dual-axis focus: the weakest stroke dimension + the lowest-health framework.
+
+        Stroke focus = the dimension with the lowest score, plus its top-2 active
+        patterns by severity. Framework focus = the lowest-health framework with a
+        live weakness/regressed concept. Returns None for either axis when there is
+        no meaningful signal (e.g. no active patterns, or all frameworks healthy).
+        """
+        scores = self.get_scores()
+        dims = scores["dimensions"]
+        stroke_dim = min(dims, key=lambda d: d["score"]) if dims else None
+
+        stroke_patterns = []
+        if stroke_dim:
+            stroke_patterns = [
+                {"id": p["id"], "statement": p["statement"],
+                 "severity": round(p["severity"], 2)}
+                for p in self.conn.execute(
+                    "SELECT id, statement, severity FROM patterns "
+                    "WHERE dimension=? AND status='active' ORDER BY severity DESC LIMIT 2",
+                    (stroke_dim["dimension"],)
+                )
+            ]
+
+        frameworks = self.framework_health()
+        live = [f for f in frameworks if f["band"] in ("weakness", "regressed")]
+        fw_focus = min(live, key=lambda f: f["health"]) if live else None
+
+        return {
+            "stroke": {
+                "dimension": stroke_dim["dimension"],
+                "score": stroke_dim["score"],
+                "top_patterns": stroke_patterns,
+            } if stroke_dim else None,
+            "framework": {
+                "framework": fw_focus["framework"],
+                "health": fw_focus["health"],
+                "band": fw_focus["band"],
+            } if fw_focus else None,
+        }
 
     def recent_score_deltas(self) -> dict[str, float]:
         """Per-dimension latest-minus-previous score from score_history (0.0 if <2 points)."""
@@ -134,12 +175,14 @@ class Memory:
         """The emergent mechanism tree: framework concepts, each with its member patterns.
 
         Concepts are the framework-axis nodes (§6); members are the patterns clustered
-        into them. Ordered by framework then severity so the Scout Report renders a stable
-        framework ▸ concept ▸ pattern tree.
+        into them. severity is stored in the DB (recomputed at each slow run) so the
+        Scout Report reads it without re-aggregating. valence_state and status are still
+        derived on read from member lifecycle states.
         """
         out = []
         for c in self.conn.execute(
-            "SELECT id, label, framework, last_change FROM concepts ORDER BY framework, id"
+            "SELECT id, label, framework, severity, last_change FROM concepts "
+            "ORDER BY framework, id"
         ).fetchall():
             members = [
                 {"id": p["id"], "statement": p["statement"], "dimension": p["dimension"],
@@ -152,9 +195,8 @@ class Memory:
             ]
             out.append({
                 "id": c["id"], "label": c["label"], "framework": c["framework"],
+                "severity": round(c["severity"], 2),
                 "last_change": c["last_change"],
-                # DERIVED ON READ from members — never a stale cached column (§4 redesign).
-                "severity": round(concept_severity(members), 2),
                 "valence_state": concept_valence(members),
                 "status": Status.ACTIVE if any(
                     m["status"] in (Status.ACTIVE, Status.RESOLVING) for m in members
@@ -165,21 +207,23 @@ class Memory:
         return out
 
     def framework_health(self) -> list[dict]:
-        """Per-framework dashboard signal (§7), all derived on read from live concepts.
+        """Per-framework dashboard signal (§7), all derived on read.
 
-        `health` is the INVERSE of severity (higher = better): a framework of all-resolved
-        concepts reads ~100, a live acute limiter reads low. `severity` = mean of the
-        framework's concept severities (resolved concepts already ~0, so fixing lifts health).
-        `band` = worst member valence; `trend` = latest−previous health from the snapshot table.
+        `health` is the inverse of severity (higher = better): severity =
+        `concept_severity()` over ALL patterns docked to this framework (resolved
+        members count as ~0, lifting health). `band` = worst member valence;
+        `trend` = latest−previous health from the snapshot table.
         """
+        concepts = self.list_concepts()
         by_fw: dict[str, list[dict]] = {}
-        for c in self.list_concepts():
+        for c in concepts:
             by_fw.setdefault(c["framework"], []).append(c)
         trends = self._framework_trends()
         out = []
         for fw in FRAMEWORKS:
             fcs = by_fw.get(fw, [])
-            severity = sum(c["severity"] for c in fcs) / len(fcs) if fcs else 0.0
+            all_members = [m for c in fcs for m in c["members"]]
+            severity = concept_severity(all_members)
             live = [c for c in fcs if c["valence_state"] in ("weakness", "regressed")]
             out.append({
                 "framework": fw,
@@ -204,30 +248,49 @@ class Memory:
         return out
 
     def briefing_context(self) -> dict:
-        """The bounded memory packet the briefing reasons over (no raw notes) — §4.1.
+        """The bounded memory packet the briefing reasons over (§8).
 
-        Assembled, not dumped: top active patterns by severity + resolved wins + all six
-        scores with deltas + current focus. ~1-2k tokens regardless of history length.
+        Assembled, not dumped: dual-axis focus + framework landscape with trends +
+        stroke scores with deltas + active/resolved/relapsed patterns. ~1-2k tokens
+        regardless of history length. The LLM receives a structured view: "here is
+        what to work on, here is the overall picture."
         """
-        patterns = self.list_patterns()  # active + resolving + resolved, severity desc
-        active = [p for p in patterns if p["status"] == Status.ACTIVE][: config.BRIEFING_TOP_PATTERNS]
-        resolved = [p for p in patterns if p["status"] == Status.RESOLVED]
+        focus = self.get_focus()
+        frameworks = self.framework_health()
         scores = self.get_scores()
-        deltas = self.recent_score_deltas()
+        patterns = self.list_patterns()
+
+        active = [p for p in patterns if p["status"] == Status.ACTIVE][:config.BRIEFING_TOP_PATTERNS]
+        resolved = [p for p in patterns if p["status"] == Status.RESOLVED]
+        relapsed = [p for p in patterns if p.get("last_change") == Change.RELAPSED]
+
         return {
-            "focus": scores["focus"],
-            "overall": scores["overall"],
-            "patterns": [
-                {"statement": p["statement"], "dimension": p["dimension"],
-                 "seen": p["seen"], "severity": round(p["severity"], 2)}
-                for p in active
+            "focus": focus,
+            "frameworks": [
+                {"framework": f["framework"], "health": f["health"], "band": f["band"],
+                 "trend": f["trend"], "concepts": [
+                     {"label": c["label"], "valence_state": c["valence_state"],
+                      "severity": c["severity"]}
+                     for c in f["concepts"]
+                 ]}
+                for f in frameworks
             ],
-            "resolved": [
-                {"statement": p["statement"], "dimension": p["dimension"]} for p in resolved
-            ],
-            "scores": [
-                {"dimension": d["dimension"], "score": d["score"],
-                 "delta": deltas.get(d["dimension"], 0.0)}
-                for d in scores["dimensions"]
-            ],
+            "scores": scores["dimensions"],
+            "patterns": {
+                "active": [
+                    {"statement": p["statement"], "dimension": p["dimension"],
+                     "severity": round(p["severity"], 2), "seen": p["seen"],
+                     "tag": p.get("tag")}
+                    for p in active
+                ],
+                "resolved": [
+                    {"statement": p["statement"], "dimension": p["dimension"]}
+                    for p in resolved
+                ],
+                "relapsed": [
+                    {"statement": p["statement"], "dimension": p["dimension"],
+                     "severity": round(p["severity"], 2)}
+                    for p in relapsed
+                ],
+            },
         }

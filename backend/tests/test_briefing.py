@@ -46,12 +46,12 @@ def test_assemble_context(conn):
     conn.execute("INSERT INTO score_history (session_id, dimension, score) VALUES (?, 'backhand', 38)", (sid,))
 
     ctx = Memory(conn).briefing_context()
-    statements = [p["statement"] for p in ctx["patterns"]]
+    statements = [p["statement"] for p in ctx["patterns"]["active"]]
     assert statements == ["slice floats long", "weak second serve"]   # severity desc, active only
     assert "old thing" not in statements                              # faded excluded
-    assert ctx["patterns"][0]["seen"] == 5
-    assert ctx["focus"] is None                                       # focus is framework-based; no concepts here
-    assert [r["statement"] for r in ctx["resolved"]] == ["net rushing fixed"]
+    assert ctx["patterns"]["active"][0]["seen"] == 5
+    assert ctx["focus"]["framework"] is None                          # no concepts → no framework focus
+    assert [r["statement"] for r in ctx["patterns"]["resolved"]] == ["net rushing fixed"]
     bh = next(s for s in ctx["scores"] if s["dimension"] == "backhand")
     assert bh["score"] == 38 and bh["delta"] == -4.0
     assert len(ctx["scores"]) == 6
@@ -76,11 +76,11 @@ def test_generate_briefing_stores_and_returns(conn, monkeypatch):
     monkeypatch.setattr(qwen, "chat", _fake_brief)
     out = MemoryAgent(conn).brief()
     assert out["content"].startswith("Focus on your backhand")
-    assert out["grounded_in"]["patterns"][0]["seen"] == 2
+    assert out["grounded_in"]["patterns"]["active"][0]["seen"] == 2
     assert isinstance(out["briefing_id"], int)
     row = conn.execute("SELECT content, context_json FROM briefings WHERE id=?", (out["briefing_id"],)).fetchone()
     assert row["content"] == out["content"]
-    assert json.loads(row["context_json"])["patterns"][0]["statement"] == "slice floats long"
+    assert json.loads(row["context_json"])["patterns"]["active"][0]["statement"] == "slice floats long"
 
 
 def test_latest_briefing(conn, monkeypatch):

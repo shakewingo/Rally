@@ -579,8 +579,8 @@ class Consolidator:
     def apply_concept_ops(self, ops: dict) -> dict:
         """Apply concept ops mechanically (§6.2). new_concept creates + assigns members;
         assign links a still-unclustered pattern to an existing concept (sticky — a pattern
-        already clustered is never moved). Concept severity/valence/status are DERIVED ON
-        READ (memory.list_concepts), so nothing is recomputed or cached here."""
+        already clustered is never moved). After ops, recomputes all concept severities
+        from their member patterns so the stored column stays current with the snapshot."""
         created = 0
         for nc in ops["new_concept"]:
             cid = self.conn.execute(
@@ -604,7 +604,27 @@ class Consolidator:
                 self.conn.execute(
                     "UPDATE concepts SET last_change='assigned' WHERE id=?", (a["concept_id"],)
                 )
+
+        if created or assigned:
+            self._recompute_concept_severities()
         return {"assigned": assigned, "created": created}
+
+    def _recompute_concept_severities(self) -> None:
+        """Recompute each concept's severity from its member patterns (mean, resolved→0).
+
+        Called after every slow run that changes concept membership. Uses the same
+        `concept_severity` function as the read layer so the stored value and the
+        on-the-fly computation are always identical.
+        """
+        from .memory import concept_severity
+        for c in self.conn.execute("SELECT id FROM concepts"):
+            members = [
+                dict(m) for m in self.conn.execute(
+                    "SELECT severity, status FROM patterns WHERE concept_id=?", (c["id"],)
+                )
+            ]
+            sev = concept_severity(members)
+            self.conn.execute("UPDATE concepts SET severity=? WHERE id=?", (sev, c["id"]))
 
     def _snapshot_framework_health(self) -> None:
         """Record one health point per framework for the trend line (§7), at each slow run."""
