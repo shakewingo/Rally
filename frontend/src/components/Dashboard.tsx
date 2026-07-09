@@ -1,4 +1,4 @@
-import type { Dim, Scores } from '../types'
+import type { Dim, Focus, Scores } from '../types'
 import { DIM_ORDER, dimLabel, frameworkLabel } from '../types'
 
 // ---- Radar (custom SVG hexagon; full aesthetic control) ----
@@ -118,7 +118,8 @@ function DimRow({ d }: { d: Dim }) {
 
 // ---- Dashboard ----
 
-export default function Dashboard({ scores }: { scores: Scores }) {
+export default function Dashboard({ scores, focus }: { scores: Scores; focus: Focus | null }) {
+  const hasFocus = focus?.framework || focus?.stroke
   return (
     <section className="grid gap-4 lg:grid-cols-2">
       <div className="card p-6 rise" style={{ animationDelay: '40ms' }}>
@@ -153,14 +154,39 @@ export default function Dashboard({ scores }: { scores: Scores }) {
 
         <div className="mt-5 pt-4" style={{ borderTop: '1px solid var(--line)' }}>
           <div className="eyebrow" style={{ color: 'var(--blue)' }}>Current focus</div>
-          <div className="text-[15px] font-semibold mt-1">
-            {scores.focus ? frameworkLabel(scores.focus) : 'No clear focus yet'}
-          </div>
-          <div className="text-xs mt-0.5" style={{ color: 'var(--muted)' }}>
-            {scores.focus
-              ? 'your biggest cross-cutting limiter right now'
-              : 'set once a live weakness emerges across your strokes — keep logging'}
-          </div>
+          {hasFocus ? (
+            <div className="mt-1.5 space-y-2">
+              {focus?.framework && (
+                <div>
+                  <div className="flex items-baseline gap-2">
+                    <span className="text-[15px] font-semibold">{frameworkLabel(focus.framework.framework)}</span>
+                    <span className="mono text-[10px]" style={{ color: 'var(--muted)' }}>
+                      health {Math.round(focus.framework.health)} · {focus.framework.band}
+                    </span>
+                  </div>
+                  <div className="text-xs mt-0.5" style={{ color: 'var(--muted)' }}>
+                    your biggest cross-cutting limiter right now
+                  </div>
+                </div>
+              )}
+              {focus?.stroke && (
+                <div className="text-xs" style={{ color: 'var(--muted)' }}>
+                  weakest stroke:{' '}
+                  <span className="font-semibold" style={{ color: 'var(--ink)' }}>
+                    {dimLabel(focus.stroke.dimension)}
+                  </span>{' '}
+                  <span className="mono">({focus.stroke.score.toFixed(1)})</span>
+                </div>
+              )}
+            </div>
+          ) : (
+            <>
+              <div className="text-[15px] font-semibold mt-1">No clear focus yet</div>
+              <div className="text-xs mt-0.5" style={{ color: 'var(--muted)' }}>
+                set once a live weakness emerges across your strokes — keep logging
+              </div>
+            </>
+          )}
         </div>
       </div>
     </section>

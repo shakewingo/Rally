@@ -9,8 +9,13 @@ export interface Dim {
 export interface Scores {
   dimensions: Dim[]
   overall: number
-  focus: string | null
   streak: number
+}
+
+// Dual-axis focus (backend memory.get_focus / GET /api/focus).
+export interface Focus {
+  stroke: { dimension: string; score: number } | null
+  framework: { framework: string; health: number; band: string } | null
 }
 
 // Durable pattern lifecycle — mirrors backend models.Status.
@@ -67,14 +72,28 @@ export interface Session {
   consolidation: Consolidation | null
 }
 
+// The bounded packet the briefing reasons over (backend memory.briefing_context).
+export interface BriefingContext {
+  focus: {
+    stroke: { dimension: string; score: number } | null
+    framework: { framework: string; health: number; band: string } | null
+  }
+  frameworks: {
+    framework: string; health: number; band: string; trend: number
+    concepts: { label: string; valence_state: string; severity: number }[]
+  }[]
+  scores: { dimension: string; score: number; delta: number }[]
+  patterns: {
+    active: { statement: string; dimension: string; severity: number; seen: number; tag: string }[]
+    resolved: { statement: string; dimension: string }[]
+    relapsed: { statement: string; dimension: string; severity: number }[]
+  }
+}
+
 export interface Briefing {
   briefing_id: number
   content: string
-  grounded_in: {
-    focus: string | null
-    scores: { dimension: string; score: number; delta: number }[]
-    patterns: { statement: string; dimension: string; seen: number; severity: number }[]
-  }
+  grounded_in: BriefingContext
   created_at?: string
 }
 

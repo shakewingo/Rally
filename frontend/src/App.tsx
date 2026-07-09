@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
-import type { Briefing, Pattern, Scores, Session } from './types'
-import { DIFF_ORDER, TAG_STYLE, dimLabel } from './types'
+import type { Briefing, Focus, Pattern, Scores, Session } from './types'
+import { DIFF_ORDER, TAG_STYLE, dimLabel, frameworkLabel } from './types'
 import Dashboard from './components/Dashboard'
 import ScoutReport from './components/ScoutReport'
 import Journal from './components/Journal'
@@ -55,12 +55,17 @@ function BriefingCard({ briefing, onRefresh, busy }: { briefing: Briefing; onRef
       </div>
       <p className="text-[15px] leading-relaxed mt-2 whitespace-pre-wrap">{briefing.content}</p>
       <div className="flex flex-wrap gap-2 mt-4">
-        {g.focus && (
+        {g.focus?.framework && (
           <span className="mono text-[11px] font-semibold text-white px-2.5 py-1 rounded-full" style={{ background: 'var(--green)' }}>
-            focus: {dimLabel(g.focus)}
+            focus: {frameworkLabel(g.focus.framework.framework)}
           </span>
         )}
-        {g.patterns.slice(0, 2).map((p, i) => (
+        {g.focus?.stroke && (
+          <span className="mono text-[11px] font-semibold px-2.5 py-1 rounded-full" style={{ background: '#fff', border: '1px solid #d9e7dd', color: 'var(--green)' }}>
+            stroke: {dimLabel(g.focus.stroke.dimension)}
+          </span>
+        )}
+        {(g.patterns?.active ?? []).slice(0, 2).map((p, i) => (
           <span key={`p${i}`} className="mono text-[11px] px-2.5 py-1 rounded-full" style={{ background: '#fff', border: '1px solid #d9e7dd', color: '#3f8a5e' }}>
             {dimLabel(p.dimension)} ×{p.seen}
           </span>
@@ -82,6 +87,7 @@ function BriefingCard({ briefing, onRefresh, busy }: { briefing: Briefing; onRef
 
 export default function App() {
   const [scores, setScores] = useState<Scores | null>(null)
+  const [focus, setFocus] = useState<Focus | null>(null)
   const [patterns, setPatterns] = useState<Pattern[]>([])
   const [sessions, setSessions] = useState<Session[]>([])
   const [briefing, setBriefing] = useState<Briefing | null>(null)
@@ -100,12 +106,14 @@ export default function App() {
   >(null)
 
   const loadScores = () => fetch('/api/scores').then((r) => r.json()).then(setScores).catch(() => {})
+  const loadFocus = () => fetch('/api/focus').then((r) => r.json()).then(setFocus).catch(() => {})
   const loadPatterns = () => fetch('/api/patterns?include_faded=1').then((r) => r.json()).then(setPatterns).catch(() => {})
   const loadSessions = () => fetch('/api/sessions').then((r) => r.json()).then(setSessions).catch(() => {})
   const loadBriefing = () => fetch('/api/briefing').then((r) => r.json()).then(setBriefing).catch(() => {})
 
   useEffect(() => {
     loadScores()
+    loadFocus()
     loadPatterns()
     loadSessions()
     loadBriefing()
@@ -129,7 +137,7 @@ export default function App() {
     if (cons.ok) setBanner(formatDiff((await cons.json()).diff))
     const brief = await fetch('/api/briefing', { method: 'POST' })
     if (brief.ok) setBriefing(await brief.json())
-    await Promise.all([loadScores(), loadPatterns(), loadSessions()])
+    await Promise.all([loadScores(), loadFocus(), loadPatterns(), loadSessions()])
   }
 
   async function runLog(force: boolean) {
@@ -178,7 +186,7 @@ export default function App() {
     if (cons.ok) setBanner(formatDiff((await cons.json()).diff))
     const brief = await fetch('/api/briefing', { method: 'POST' })
     if (brief.ok) setBriefing(await brief.json())
-    await Promise.all([loadScores(), loadPatterns(), loadSessions()])
+    await Promise.all([loadScores(), loadFocus(), loadPatterns(), loadSessions()])
   }
 
   async function runClip() {
@@ -224,7 +232,7 @@ export default function App() {
           <div className="eyebrow hidden sm:block">memory-first coach</div>
         </header>
 
-        {scores && <Dashboard scores={scores} />}
+        {scores && <Dashboard scores={scores} focus={focus} />}
 
         {briefing ? (
           <BriefingCard briefing={briefing} onRefresh={genBriefing} busy={briefingBusy} />
