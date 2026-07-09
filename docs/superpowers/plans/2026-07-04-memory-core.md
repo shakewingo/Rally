@@ -679,7 +679,7 @@ git commit -m "Day 2: consolidate.parse_ops — strict ops contract, tested"
 Append to `backend/app/consolidate.py`:
 
 ```python
-CONSOLIDATION_SYSTEM = """You maintain an evolving memory of ONE tennis player's game.
+pattern_system = """You maintain an evolving memory of ONE tennis player's game.
 
 You are given NEW OBSERVATIONS from recent sessions and the player's CURRENT PATTERNS
 (durable plain-English facts about their game, each with an id, dimension, strength, status).
@@ -731,7 +731,7 @@ def propose_ops(observations: list[dict], patterns: list[dict]) -> dict:
     known_ids = {p["id"] for p in patterns}
     reply = qwen.chat(
         _build_prompt(observations, patterns),
-        system=CONSOLIDATION_SYSTEM,
+        system=pattern_system,
         model=config.QWEN_CHAT_MODEL,
     )
     return parse_ops(reply, known_ids)
@@ -1043,7 +1043,7 @@ git commit -m "Day 2: consolidation API tests — happy path, no-op, failure, st
 - [ ] **Step 1: Run the live test (requires `QWENCLOUD_API_KEY`)**
 
 Run: `cd backend && uv run pytest tests/test_consolidate_api.py -m live -o addopts="" -q`
-Expected: PASS — real `qwen3.7-plus` returns parseable ops; a backhand pattern appears. If it flakes on model formatting, tighten `CONSOLIDATION_SYSTEM` (Task 5), not the test.
+Expected: PASS — real `qwen3.7-plus` returns parseable ops; a backhand pattern appears. If it flakes on model formatting, tighten `pattern_system` (Task 5), not the test.
 
 - [ ] **Step 2: Manual smoke against a running server (optional but recommended)**
 

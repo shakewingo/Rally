@@ -31,7 +31,7 @@ Mirrors the Day-1 split (`ingest.py` = LLM boundary, `sessions.py` = episodic DB
 | Module | Responsibility | LLM? | Testable without mocks? |
 |---|---|---|---|
 | `app/memory.py` | Tier 2/3 data access + **all strength/score math**: `apply_ops`, pattern insert/strengthen/decay/resolve, EWMA, `list_patterns`, `get_scores`, `current_focus` | No | ✅ pure code + real SQLite |
-| `app/consolidate.py` | LLM boundary + orchestration: `CONSOLIDATION_SYSTEM`, `propose_ops`, `parse_ops`, `run_consolidation` | Yes (`qwen.chat`) | mock at `qwen.chat` seam only |
+| `app/consolidate.py` | LLM boundary + orchestration: `pattern_system`, `propose_ops`, `parse_ops`, `run_consolidation` | Yes (`qwen.chat`) | mock at `qwen.chat` seam only |
 
 Rationale: the must-be-correct decay/EWMA math lives in `memory.py` with **zero LLM**, unit-
 testable directly; `consolidate.py` stays thin. The schema (patterns, dimension_scores,

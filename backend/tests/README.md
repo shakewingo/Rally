@@ -34,6 +34,6 @@ and fast.
   code or the DB.
 - **Live tests** (`@pytest.mark.live`) for anything that must be proven against the real
   Qwen API; keep them cheap and few.
-- Day 2+ suites follow the same split: consolidation strength math (pure code — unit
+- Day 2+ suites follow the same split: consolidation severity math (pure code — unit
   tests), consolidation ops application (API tests with faked LLM JSON), one live
   consolidation sanity check.

@@ -1,0 +1,13 @@
+UNCLUSTERED PATTERNS:
+{% for p in patterns %}
+{{ "id=%s [%s] severity=%.2f :: %s"|format(p.id, p.dimension, p.severity, p.statement) }}
+{% else %}
+(none)
+{% endfor %}
+
+EXISTING CONCEPTS:
+{% for c in concepts %}
+{{ "id=%s [%s] :: %s"|format(c.id, c.framework, c.label) }}
+{% else %}
+(none yet)
+{% endfor %}

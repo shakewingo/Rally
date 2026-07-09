@@ -4,8 +4,12 @@ import sqlite3
 from pathlib import Path
 
 from . import config
+from .models import Change
 
 SCHEMA_PATH = Path(__file__).resolve().parent / "schema.sql"
+
+# Pre-enum name for what is now Change.FADING; only legacy rows still carry it.
+_RETIRED_CHANGE_LABEL = "decayed"
 
 
 def connect() -> sqlite3.Connection:
@@ -31,6 +35,7 @@ def init_db() -> None:
         schema = SCHEMA_PATH.read_text()
         conn.executescript(schema)
         _add_missing_columns(conn, schema)
+        _migrate_data(conn)
         conn.commit()
     finally:
         conn.close()
@@ -61,6 +66,31 @@ def _add_missing_columns(conn: sqlite3.Connection, schema: str) -> None:
                 conn.execute(f"ALTER TABLE {table} ADD COLUMN {decl}")
     finally:
         reference.close()
+
+
+def _migrate_data(conn: sqlite3.Connection) -> None:
+    """Idempotent data migrations that schema-level reconciliation can't express."""
+    # 2026-07-07: rename the retired 'decayed' event label to Change.FADING everywhere.
+    conn.execute(
+        "UPDATE patterns SET last_change=? WHERE last_change=?",
+        (Change.FADING, _RETIRED_CHANGE_LABEL),
+    )
+    # consolidation_runs.ops_json carries diff keys; patch {decayed: N} → {fading: N}.
+    for run_id, ops in conn.execute(
+        "SELECT id, ops_json FROM consolidation_runs WHERE ops_json LIKE ?",
+        (f"%{_RETIRED_CHANGE_LABEL}%",),
+    ):
+        updated = ops.replace(f'"{_RETIRED_CHANGE_LABEL}"', f'"{Change.FADING}"')
+        conn.execute("UPDATE consolidation_runs SET ops_json=? WHERE id=?", (updated, run_id))
+    # 2026-07-08: 'strength' renamed to 'severity'. Backfill the new column from the old
+    # one ONCE on a pre-rename DB (guarded by a meta flag so later app-written severities
+    # are never re-clobbered by the now-stale 'strength' column, which is left in place).
+    if not conn.execute("SELECT 1 FROM meta WHERE key='severity_migrated'").fetchone():
+        for table in ("patterns", "concepts"):
+            cols = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+            if "strength" in cols and "severity" in cols:
+                conn.execute(f"UPDATE {table} SET severity = strength")
+        conn.execute("INSERT OR IGNORE INTO meta (key, value) VALUES ('severity_migrated', '1')")
 
 
 def get_db():

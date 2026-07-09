@@ -7,12 +7,13 @@ built frontend so a single uvicorn process runs the whole product on ECS.
 import sqlite3
 from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, field_validator, model_validator
 
-from . import briefing, config, consolidate, db, memory, qwen, sessions
+from . import config, db, ingest, qwen
+from .agent import MemoryAgent
 
 
 @asynccontextmanager
@@ -22,6 +23,11 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Rally", lifespan=lifespan)
+
+
+def get_agent(conn: sqlite3.Connection = Depends(db.get_db)) -> MemoryAgent:
+    """Request-scoped MemoryAgent bound to the per-request connection."""
+    return MemoryAgent(conn)
 
 
 @app.get("/api/health")
@@ -50,28 +56,49 @@ def hello_qwen():
 
 
 class SessionIn(BaseModel):
-    note: str
+    note: str | None = None
+    video_url: str | None = None
     played_at: str | None = None
     force: bool = False  # set true to log despite an exact-duplicate warning
 
     @field_validator("note")
     @classmethod
-    def note_not_blank(cls, v: str) -> str:
-        if not v.strip():
+    def note_not_blank(cls, v: str | None) -> str | None:
+        if v is not None and not v.strip():
             raise ValueError("note must not be empty")
         return v
 
+    @model_validator(mode="after")
+    def exactly_one_source(self):
+        if bool(self.note) == bool(self.video_url):
+            raise ValueError("provide exactly one of note or video_url")
+        return self
+
 
 @app.post("/api/sessions", status_code=201)
-def create_session(body: SessionIn, conn: sqlite3.Connection = Depends(db.get_db)):
-    """Log a session note; extraction failure still stores the raw note (201).
+def create_session(body: SessionIn, agent: MemoryAgent = Depends(get_agent)):
+    """Log a session (text note or video clip). Extraction failure still stores the row (201).
 
-    An exact-duplicate note (whitespace-normalized) returns 409 with the matching
-    sessions and stores nothing, unless `force` is set — so an accidental resubmit
-    doesn't silently double-count, while a deliberate repeat is one click away.
+    Text: an exact-duplicate note (whitespace-normalized) → 409 unless `force`.
+    Video: a bad clip URL → 422 (no row, no VL call); a re-logged clip URL → 409 unless `force`.
     """
+    if body.video_url is not None:
+        try:
+            ingest.check_video_url(body.video_url)
+        except ingest.VideoConstraintError as e:
+            raise HTTPException(status_code=422, detail=str(e))
+        if not body.force:
+            dups = agent.episodes.find_duplicate_media(body.video_url)
+            if dups:
+                raise HTTPException(
+                    status_code=409,
+                    detail={"message": "You already logged this clip.", "duplicates": dups},
+                )
+        session_id = agent.episodes.log_video_session(body.video_url, body.played_at)
+        return agent.episodes.get_session(session_id)
+
     if not body.force:
-        duplicates = sessions.find_duplicates(conn, body.note)
+        duplicates = agent.episodes.find_duplicates(body.note)
         if duplicates:
             raise HTTPException(
                 status_code=409,
@@ -80,43 +107,80 @@ def create_session(body: SessionIn, conn: sqlite3.Connection = Depends(db.get_db
                     "duplicates": duplicates,
                 },
             )
-    session_id = sessions.log_session(conn, body.note, body.played_at)
-    return sessions.get_session(conn, session_id)
+    session_id = agent.episodes.log_session(body.note, body.played_at)
+    return agent.episodes.get_session(session_id)
+
+
+@app.post("/api/uploads", status_code=201)
+async def upload_clip(file: UploadFile = File(...)):
+    """Upload an mp4 clip to OSS; returns {video_url} to POST to /api/sessions."""
+    data = await file.read()
+    try:
+        url = ingest.upload_clip(data, file.filename or "clip.mp4")
+    except ingest.VideoConstraintError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    return {"video_url": url}
 
 
 @app.get("/api/sessions")
-def list_sessions(conn: sqlite3.Connection = Depends(db.get_db)):
-    return sessions.list_sessions(conn)
+def list_sessions(agent: MemoryAgent = Depends(get_agent)):
+    return agent.episodes.list_sessions()
 
 
 @app.post("/api/consolidate")
-def consolidate_endpoint(conn: sqlite3.Connection = Depends(db.get_db)):
+def consolidate_endpoint(agent: MemoryAgent = Depends(get_agent)):
     """Consolidate sessions past the cursor into patterns + scores; returns the diff."""
-    return consolidate.run_consolidation(conn)
+    return agent.consolidator.run_pattern()
+
+
+@app.post("/api/concepts/consolidate")
+def consolidate_concepts_endpoint(agent: MemoryAgent = Depends(get_agent)):
+    """Slow loop: cluster unclustered patterns into framework concepts; returns the diff."""
+    return agent.consolidator.run_concepts()
+
+
+@app.get("/api/frameworks")
+def get_frameworks(agent: MemoryAgent = Depends(get_agent)):
+    """Framework axis: per-framework health / band / trend + its concept tree (§7)."""
+    return agent.memory.framework_health()
+
+
+@app.get("/api/concepts")
+def get_concepts(agent: MemoryAgent = Depends(get_agent)):
+    """The emergent framework → concept → pattern tree (Scout Report hierarchy)."""
+    return agent.memory.list_concepts()
 
 
 @app.get("/api/patterns")
-def get_patterns(include_faded: bool = False, conn: sqlite3.Connection = Depends(db.get_db)):
+def get_patterns(include_faded: bool = False, agent: MemoryAgent = Depends(get_agent)):
     """Scouting Report: active + resolved patterns (faded hidden unless include_faded)."""
-    return memory.list_patterns(conn, include_faded=include_faded)
+    return agent.memory.list_patterns(include_faded=include_faded)
 
 
 @app.get("/api/scores")
-def get_scores(conn: sqlite3.Connection = Depends(db.get_db)):
-    """Dashboard: six dimension scores + overall + current focus."""
-    return memory.get_scores(conn)
+def get_scores(agent: MemoryAgent = Depends(get_agent)):
+    """Dashboard: six dimension scores + overall + weekly streak."""
+    scores = agent.memory.get_scores()
+    scores["streak"] = agent.episodes.week_streak()
+    return scores
+
+
+@app.get("/api/focus")
+def get_focus(agent: MemoryAgent = Depends(get_agent)):
+    """Dual-axis focus: weakest stroke dimension + lowest-health framework."""
+    return agent.memory.get_focus()
 
 
 @app.post("/api/briefing")
-def create_briefing(conn: sqlite3.Connection = Depends(db.get_db)):
+def create_briefing(agent: MemoryAgent = Depends(get_agent)):
     """Generate a pre-session briefing from current memory; stores + returns it."""
-    return briefing.generate_briefing(conn)
+    return agent.brief()
 
 
 @app.get("/api/briefing")
-def read_briefing(conn: sqlite3.Connection = Depends(db.get_db)):
+def read_briefing(agent: MemoryAgent = Depends(get_agent)):
     """The latest stored briefing (or null)."""
-    return briefing.latest_briefing(conn)
+    return agent.latest_brief()
 
 
 # ---- Static frontend (production) -------------------------------------------------

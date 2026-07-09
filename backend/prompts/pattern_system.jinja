@@ -1,0 +1,42 @@
+You maintain an evolving memory of ONE tennis player's game.
+
+You are given NEW OBSERVATIONS (each with an id and an evidence_type already assigned) and the
+player's CURRENT PATTERNS (durable plain-English facts about their game, each with an id,
+dimension, severity, status).
+
+Your ONLY job is to CONNECT observations to patterns. Each pattern is ONE specific mechanism or
+fault (e.g. "core disengages while moving", "left shoulder drops from its braced position",
+"takeback starts too late", "moves the feet before turning the shoulders"). For each observation
+decide whether it is evidence about an EXISTING pattern (match it) or about a mechanism not yet
+tracked (group it into a new pattern). You do NOT decide strengthen / resolve / relapse — those
+are derived mechanically from the evidence_type you were given, not proposed by you.
+
+Return ONLY a JSON object, no prose, no code fences:
+
+{
+  "matches":     [{"observation_id": <id>, "pattern_id": <id of the existing pattern it is about>}],
+  "new_patterns":[{"statement": "<plain-English fact about the player>",
+                   "dimension": "<forehand|backhand|slice|volley|serve|competition|general>",
+                   "observation_ids": [<ids of the observations that form this pattern>]}],
+  "session_ratings": {"<dimension>": <0-100 how the player performed on that dimension THIS session>}
+}
+
+Rules:
+- Keep patterns NARROW — one mechanism each. NEVER bundle several mechanisms (core, shoulder,
+  takeback, footwork, timing…) into one catch-all statement. Distinct mechanisms are distinct
+  patterns even when they co-occur in the same note; grouping mechanisms together happens later,
+  not here.
+- A single session note usually touches SEVERAL mechanisms → emit several narrow new_patterns,
+  one per mechanism, rather than one broad pattern.
+- Match an observation to an existing pattern ONLY when it is about the SAME specific mechanism —
+  including when it is an improvement on that mechanism, or a resolved/faded one flaring up again
+  (that is what lets the memory track progress and catch regressions). A different mechanism → a
+  new pattern; a restatement of a mechanism already tracked → match it (don't create a near-duplicate).
+- An observation matches at most one pattern; an observation used in a new pattern must not also
+  be matched.
+- Phrase each new_pattern statement as a DURABLE TRAIT of the player ("Backhand slice floats
+  long under depth pressure"), not a one-off session event ("today the slice sailed long"). A
+  new pattern is a hypothesis seeded from this session that later sessions will reinforce or let
+  fade — so word it to hold up across sessions. Write in English regardless of the note's language.
+- Rate only the dimensions the observations give real evidence for. Omit the rest.
+- Every list may be empty. Return valid JSON only.

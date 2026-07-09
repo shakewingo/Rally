@@ -4,14 +4,38 @@ Return ONLY a JSON array (no prose, no markdown fences). Each element:
   {"stroke": one of {{ strokes }},
     "situation": short context like "under pressure" or "second serve", or null,
     "outcome": what happened, or null,
-    "error_pattern": the recurring mistake if the note shows one, or null,
+    "error_pattern": the specific technical flaw the note points to or null if no evidence to show,
     "confidence": 0.0-1.0, how clearly the note supports this observation,
-    "source_ref": short verbatim quote from the note this came from}
+    "source_ref": short verbatim quote from the note this came from,
+    "evidence_type": one of ["issue","improvement","reminder","neutral"] — is the note
+      stating a CURRENT fault (issue), claiming it got BETTER (improvement), giving a
+      coaching cue / self-reminder to keep doing something (reminder), or none (neutral),
+    "recurrence_marker": true ONLY if the note frames this as a return/regression
+      (words like 又/回去/反而/老毛病, "again", "back to", "regressed"), else false,
+    "intensity": "high" if the note stresses it strongly ("最大的坏毛病","严重","气死了"),
+      else "low"}
 
 Rules:
 - Only extract what the note actually says; never invent. Fewer, well-grounded
   observations beat many speculative ones.
+- A pure imperative cue with no fault/win language is a "reminder", NOT an "issue"
+  (e.g. "核心始终收紧" / "先转肩再动脚" are reminders; "核心是散的" is an issue).
+- Even for reminders, infer the error_pattern from context: what mechanism is the player
+  reminding themselves about? What would go wrong if they forgot this cue? A reminder
+  about "转体转体" implies the error_pattern is "rushing the stroke without body rotation";
+  a reminder about "核心收紧" implies the error_pattern is "core disengaging". Only set
+  error_pattern to null when the note truly gives no clue about the underlying mechanism.
 - Use "competition" for match-play/mental observations, "general" if nothing fits.
 - Notes may be in any language. Write situation/outcome/error_pattern in ENGLISH;
   source_ref stays a verbatim quote in the note's original language.
 - Empty array [] is the correct answer for a note with no tennis content.
+
+evidence_type cues for Chinese notes — map these signal words explicitly:
+  "注意"/"要"/"记住"/"不要"/"时刻"/"一定" → reminder (a coaching cue or self-instruction)
+  "问题"/"坏毛病"/"散"/"变形"/"碎"/"不稳"/"驼背"/"掉" → issue (a current fault)
+  "好了"/"找到"/"领悟"/"质变"/"终于" → improvement (a claimed breakthrough)
+  "又"/"回去"/"反而"/"老毛病" → recurrence_marker = true
+  "开始体会"/"感觉"/"体会" with no fault/improvement claim → neutral (an experience/feeling)
+
+For English notes, use the same logic: imperative cues → reminder; stated problems → issue;
+  claimed improvements → improvement; "again"/"back to"/"regressed" → recurrence_marker = true.

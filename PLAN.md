@@ -73,16 +73,17 @@ flowchart TB
         VI["VideoIngestor<br/>(Qwen-VL)"]
     end
 
-    subgraph Memory["Memory Core"]
-        EP["Episodic store<br/>(append-only sessions)"]
-        CON["Consolidation<br/>(Qwen summarize + decay)"]
-        SEM["Semantic memory<br/>(patterns about the player)"]
-        DER["Derived state<br/>(dimension scores, focus)"]
+    subgraph Memory["Memory Core — MemoryAgent"]
+        EP["Episodic store<br/>append-only sessions + valence obs"]
+        FAST["Fast loop · run_pattern<br/>Qwen matches obs→patterns;<br/>rule-based state machine"]
+        SEM["Semantic patterns<br/>narrow mechanisms<br/>active/resolving/resolved/faded"]
+        SLOW["Slow loop · run_concepts<br/>cluster patterns (noisy-OR)"]
+        CPT["Concepts → 5 frameworks<br/>emergent mechanism axis"]
+        DER["Derived state<br/>stroke scores · framework health · focus"]
     end
 
-    subgraph Retrieval["Retrieval & Reasoning"]
-        EMB["Embeddings index<br/>(Qwen embeddings, cosine)"]
-        BRF["Pre-session briefing<br/>(Qwen reasoning)"]
+    subgraph Retrieval["Reasoning"]
+        BRF["Pre-session briefing<br/>(Qwen; assembled from memory, no raw logs)"]
     end
 
     subgraph Out["Output"]
@@ -96,21 +97,22 @@ flowchart TB
     II --> VI
     TI --> EP
     VI --> EP
-    EP --> CON --> SEM
+    EP --> FAST --> SEM
+    SEM --> SLOW --> CPT
     SEM --> DER
-    EP --> EMB
-    SEM --> EMB
-    EMB --> BRF
+    CPT --> DER
     SEM --> BRF
+    CPT --> BRF
     DER --> BRF
     DER --> DASH
     SEM --> DASH
+    CPT --> DASH
     EP --> DASH
     DER --> TRV
-    SEM --> TRV
+    CPT --> TRV
 
     OSS[("Alibaba OSS<br/>video/blobs")] -.-> VI
-    DB[("SQLite<br/>episodic · semantic · scores · vectors")] -.-> Memory
+    DB[("SQLite<br/>episodic · patterns · concepts · scores")] -.-> Memory
 ```
 
 **Key seam:** everything downstream of `Ingestor` consumes only `Observation`s and never
@@ -119,53 +121,61 @@ nothing else.
 
 ### 4.1 Memory mechanics — precise spec
 
-`Observation` = `{ stroke, situation, outcome, error_pattern, confidence (0–1), source_ref }`
-— the normalized unit every ingestor emits. `source_ref` convention: **text** → short verbatim
-quote from the note; **video** → timecode range (`"00:42–00:55"`). Each session row records
-`source` (`text` | `video`), `media_ref` (OSS URL for clips), and `ingest_model` — so any
-episode can be re-analyzed later by a stronger multimodal model and all downstream memory
-re-derived, with zero schema change (append-only truth makes re-ingestion a pure re-derive).
+> **Redesigned Jul 7–8.** Full detail: `docs/superpowers/specs/2026-07-07-memory-core-redesign-design.md`.
+> Two axes (stroke + framework), three tiers (episodic → patterns → concepts → derived), two
+> consolidation timescales. One `Consolidator` owns both loops; the LLM only proposes ops, code
+> applies all math.
 
-**Tier 1 — Episodic (append-only truth).** One row per logged session: the verbatim note /
-clip ref plus its extracted observations. Never mutated by anything downstream.
+`Observation` = `{ stroke, situation, outcome, error_pattern, confidence, source_ref,
+evidence_type, recurrence_marker, intensity }`. The **valence fields** are the fix for the
+strengthen-vs-resolve confusion: `evidence_type ∈ {issue, improvement, reminder, neutral}` is
+classified **at extraction** (the whole note is visible), so a line's *meaning* — a current
+fault, a claimed win, a coaching cue, or nothing — survives into consolidation instead of being
+re-guessed from a terse pattern later. `recurrence_marker` flags the note's own regression
+language ("又回去啦"); `intensity` is reserved. `source_ref`: text → verbatim quote; video →
+timecode. Sessions record `source`/`media_ref`/`ingest_model` so any episode can be re-analyzed
+and all derived memory re-computed (append-only truth ⇒ re-ingestion is a pure re-derive).
 
-> *"Played 2h with Alex. Backhand slice kept sailing long whenever he pushed me deep. Serve
-> felt great — maybe 6 aces."* →
-> `{stroke: backhand, situation: "pushed deep", outcome: "slice sails long", error_pattern: "slice floats long under depth pressure", confidence: 0.8, source_ref: "slice kept sailing long…"}` ·
-> `{stroke: serve, outcome: "strong day, ~6 aces", confidence: 0.9, …}`
+**Tier 1 — Episodic (append-only truth).** One row per session: verbatim note/clip + its
+valence-typed observations. Never mutated.
 
-**Tier 2 — Semantic patterns (consolidated, mutable, derived).** Plain-English statements
-about the *player*, not about one session — e.g. *"Backhand slice floats long when stretched
-deep — seen 4×, last Jul 5."* Each has `strength`, `reinforced_count`, `evidence` (session
-ids), and `status ∈ {active, faded, resolved}`. **All strength math is code; the LLM only
-proposes ops.**
+**Tier 2 — Semantic patterns (fast loop, per session).** Each pattern is ONE **narrow
+mechanism** ("left shoulder drops from its braced position"), with `strength`, counters,
+`evidence` (session ids), `status ∈ {active, resolving, resolved, faded}`. The LLM only
+**connects** — `{ matches: [{observation_id, pattern_id}], new_patterns: [{statement,
+dimension, observation_ids}], session_ratings: {dimension: 0–100} }` — it does *not* judge
+strengthen/resolve/relapse. **Code runs a deterministic state machine** (`Consolidator`,
+`reduce_evidence` → `pattern_transition`, one unit test per cell):
 
-Consolidation runs once per ingested session (cursor-based, §9.1):
+- `issue` → reinforce (`strength += 0.3×(1−strength)`); **relapse** if the note self-reports
+  recurrence, or the pattern was `resolved`/`faded`; else reactivate a `faded` one.
+- `improvement` → active → `resolving` → `resolved` (gates: K=2 improvements, S=2 silent runs).
+- `reminder` → sustain without boosting; a reminder-only streak (M=3) starts a gentle fade.
+- `neutral` / not-mentioned → decay `strength ×= 0.85`; `< 0.25` → `faded`.
 
-- **Input:** observations newer than the cursor + all current patterns `(id, statement, strength, status)`.
-- **LLM output (strict JSON):**
-  `{ new_patterns: [{statement, dimension}], strengthen: [pattern_id], resolve: [{pattern_id, evidence}], session_ratings: {dimension: 0–100} }`
-- **Code applies, mechanically:**
-  - `new_pattern` → strength **0.5**, status `active`
-  - `strengthen` → `strength += 0.3 × (1 − strength)`; `reinforced_count += 1`; reactivates a `faded` pattern
-  - every `active` pattern **not** strengthened this run → `strength ×= 0.85`
-  - `strength < 0.25` → status `faded` (hidden from briefing + main UI, kept in DB forever)
-  - `resolve` → status `resolved` — a weakness the player fixed; surfaces as a win, not a deletion
+Every run stamps a `last_change` event (`new/reinforced/improving/resolved/relapsed/reactivated/
+fading/faded`) that doubles as the diff-banner count. Demo number preserved: a never-reinforced
+pattern fades in ~5 runs. Constants (decay 0.85, boost 0.3, floor 0.25, K/S/M) in one config block.
 
-Numbers worth saying out loud in the demo: a never-reinforced pattern fades after **~5
-sessions** (0.5 → 0.43 → 0.36 → 0.31 → 0.26 → faded); three reinforcements lift 0.5 → **0.83**.
-The three constants (decay 0.85, boost 0.3, floor 0.25) live in one config block.
+**Tier 2.5 — Concepts → frameworks (slow loop, every N sessions / when unclustered piles up).**
+A second, longer-timescale consolidation clusters narrow patterns into emergent **concepts**
+(role-based — "left shoulder" splits into *stability* vs *rotation*), each docked to one of **5
+fixed frameworks** (trunk stability · kinetic chain · footwork & positioning · contact & timing ·
+serve mechanics). Concept `strength` = noisy-OR of its members; `valence_state` derived from
+member lifecycle. **This is where abstraction happens** — patterns stay narrow/ephemeral,
+concepts are the durable cross-stroke limiters (e.g. shoulder-stability surfaces across forehand,
+backhand *and* serve). Append-only provenance in `concept_runs`; v1 ops = `assign` + `new_concept`
+(merge/split deferred). This directly answers the track's "efficient storage / recall critical
+memories" — a self-reorganizing memory, not a flat list.
 
-**Tier 3 — Derived state (pure computation, no LLM).** For each dimension rated in this
-session's `session_ratings`: `score ← 0.35 × rating + 0.65 × score` (EWMA, start 50), appended
-to `score_history` for trend charts. Overall = mean of the six dimensions. **Current focus** =
-lowest-scoring dimension that has an active pattern with strength ≥ 0.6 (deterministic rule).
+**Tier 3 — Derived state (no LLM).** Stroke scores EWMA (`0.35×rating + 0.65×score`, start 50) +
+`score_history` for trends. *Planned (Phase 4):* framework **health** derived from concept states
++ **root-cause focus** on the framework axis (the stroke axis can't see mechanism patterns).
 
-**Briefing context budget** — the answer to the track's "recall critical memories within
-limited context windows": the briefing prompt is *assembled, not dumped* — top 8 active
-patterns by strength · all six scores with last deltas · last 2 session summaries · top 3
-episodic snippets by cosine similarity (query = current-focus statement). ~2k tokens total no
-matter how long the history grows.
+**Briefing** — *assembled, not dumped*: a bounded memory packet (top active patterns + resolved
+wins + six scores/deltas + focus), ~2k tokens regardless of history length, reasoned over by one
+Qwen call. *Planned (Phase 5):* framework-first packet — headline limiter · cross-stroke transfer
+gap · regression alerts · wins.
 
 ### 4.2 How the three tiers appear in the UI
 
@@ -175,8 +185,9 @@ the README and judges. The product metaphor: **journal → scouting report → r
 | Tier | Internal | UI name | UI form |
 |---|---|---|---|
 | Episodic | `sessions` + `observations` | **Journal** | Timeline cards: your note verbatim + "what Rally noticed" chips underneath |
-| Semantic | `patterns` | **Scouting Report** (subtitle: "what Rally knows about your game") | Plain-English cards; strength rendered as a confidence bar + "seen 4×, last Jul 5"; fading cards grey out with a "fading" tag; `resolved` cards get a ✓ "improved" badge |
-| Derived | `dimension_scores`, focus, streak | **Dashboard** (top of screen) | Radar chart, overall score, streak, current focus — plain numbers, no memory jargon |
+| Semantic | `patterns` | **Scouting Report** (subtitle: "what Rally knows about your game") | Plain-English cards; strength as a confidence bar + "seen 4×"; lifecycle badges — new / strengthened / improving / **relapsed** / resolving / ✓ resolved / fading |
+| Concepts | `concepts` | **Framework tree** (grouped inside the Scout Report; *planned Phase 6*) | narrow patterns nested under emergent mechanisms → 5 frameworks — the durable cross-stroke limiters |
+| Derived | `dimension_scores`, framework health, focus, streak | **Dashboard** (top of screen) | Radar, overall, streak, current focus; a **Framework Progress** strip (*planned Phase 4/6*) |
 
 After each logged session, show a one-line diff banner sourced from `consolidation_runs`:
 *"Rally updated its notes: 2 new · 1 reinforced · 1 fading."* That single element makes the
@@ -301,6 +312,79 @@ broken multimodal one.
 - ✅ TDD: assembly/delta/generation unit tests (real SQLite; `qwen.chat` faked) + API tests
   (post/get/null/thin-memory) + one `-m live` e2e. Fast suite: 54 passing (was 46).
 
+**Sun Jul 6 — Day 4 (dashboard) done:**
+- ✅ Per-pattern `last_change` (auto-migrated) set by `apply_ops`; `list_patterns` derives a
+  Scout-Report `tag` — new / reinforced / **fading** (active + declined this run) / resolved /
+  faded — the precise per-session semantics, not a lifetime heuristic.
+- ✅ Journal enriched: each session carries its consolidation diff (join `consolidation_runs`
+  on `cursor_end`); `/api/scores` gained per-dimension `delta` + weekly `streak` (from session
+  dates, Monday-keyed).
+- ✅ React dashboard (warm-paper aesthetic, Instrument Sans + IBM Plex Mono): SVG radar,
+  dimensions with deltas, overall + streak, current focus, briefing card, **Scout Report**
+  (pattern cards + status tags) and **Journal** (raw log + diff tags). Removed the redundant
+  "last entry" section per review. Split into focused components (Dashboard/ScoutReport/Journal).
+- ✅ TDD: last_change/tag, journal-diff, streak, score-delta tests. Fast suite: 70 passing
+  (was 54). Frontend builds clean; stack verified serving with matching GET contracts.
+
+**Sun Jul 6 — Day 5 (video ingestion) done:**
+- ✅ `qwen.vl_chat` VL model boundary (`qwen3-vl-plus`, configurable fps); `ingest.extract_video`
+  reuses `parse_observations` verbatim (VL prompt in `prompts/video_extraction_*.jinja`).
+- ✅ `video.py`: URL pre-flight (scheme/ext/HEAD, warn-allow on HEAD failure for presigned URLs)
+  + OSS upload (`upload_clip`, public-read, container-preserving mp4/mov/m4v/webm via
+  `VIDEO_CONTENT_TYPES`).
+- ✅ `sessions._finalize` refactor shared by text + video; `log_video_session` (source='video',
+  raw_note='', media_ref kept on failure); `find_duplicates` scoped to text +
+  `find_duplicate_media` for clips.
+- ✅ API: `SessionIn` exactly-one-of note/video_url; `create_session` video branch (422
+  pre-flight, 409 dup-clip); `POST /api/uploads` (multipart → OSS → `{video_url}`).
+- ✅ Frontend: Text/Clip intake toggle with client-side `<video>.loadedmetadata` size/duration
+  pre-check + upload/URL paths; Journal renders inline `<video>`.
+- ✅ Deploy: OSS/VL env vars shipped to the ECS `.env` via `prep.sh`; `oss2` +
+  `python-multipart` deps added.
+- ✅ Tests: fast suite ~106 passing (VL/HEAD/OSS faked) + one opt-in `-m live` video test.
+
+**Tue Jul 7 – Wed Jul 8 — Memory Core Redesign (accuracy + self-evolution):**
+The demo surfaced a real ambiguity — a note like "核心始终收紧" can't be told apart from a *problem*
+vs a *reminder* vs a *win* once flattened to a terse pattern, so the old loop misjudged
+strengthen-vs-resolve. The redesign fixes that and adds a self-evolving mechanism axis. Full
+spec: `docs/superpowers/specs/2026-07-07-memory-core-redesign-design.md`; plan:
+`docs/superpowers/plans/2026-07-07-memory-core-redesign.md`.
+
+- ✅ **Valence-typed extraction** (Phase 1): every `Observation` now carries `evidence_type`
+  (issue|improvement|reminder|neutral), `recurrence_marker`, `intensity` — classified where the
+  full note is visible, so meaning survives into consolidation instead of being re-guessed.
+- ✅ **Fast loop = decoupled matching + rule-based state machine** (Phase 2): the LLM's job
+  shrank to *connecting* observations to patterns (`matches`/`new_patterns`); it no longer judges
+  strengthen/resolve/relapse. Code derives each pattern's evidence valence and runs a strict,
+  deterministic state machine — statuses `active/resolving/resolved/faded`, events
+  `new/reinforced/improving/resolved/relapsed/reactivated/fading/faded`, one unit test per
+  transition-table cell. **Relapse fires on a self-reported recurrence** ("又回去啦"), not only on a
+  fix we'd recorded.
+- ✅ **Slow loop = concept → framework layer** (Phase 3): a second, longer-timescale
+  consolidation clusters *narrow* mechanism patterns into emergent **concepts**, each docked to
+  one of **5 fixed frameworks**. Concept strength = noisy-OR of members; clustering is role-based
+  (splits "left shoulder" into stability vs rotation). Append-only provenance (`concept_runs`);
+  v1 = `assign` + `new_concept` (merge/split deferred).
+- ✅ **Class modularization + refactor:** the memory core is now `MemoryAgent` composing
+  `EpisodicStore` (truth) · `Consolidator` (both loops, one shared `_reflect` spine +
+  parameterized cursor/run-log) · `Memory` (reads); briefing folded in. **All** consolidation
+  logic (parse / state machine / math) lives inside `Consolidator` as sectioned `@staticmethod`s
+  — nothing floats at module scope. Prompts renamed `consolidation_* → pattern_*`; `run → run_pattern`.
+- ✅ **Accuracy fixes from real-data testing** (`backend/scripts/seed_inspect.py` — seed chosen
+  lessons, print the DB state): consolidation keeps patterns **mechanism-narrow** (no catch-all
+  bundles) so the concept layer can abstract. Seeding the 7-lesson arc reproduces the intended
+  memory — shoulder-stability (0.72) & preparation-pacing (0.78) surface as cross-cutting
+  limiters, the lesson-47 relapse fires, and the briefing reads like a coach.
+- Slight renaming for strength -> severity, and change from noisy_OR to average for concept strength calculation(resolved included)
+- Suite ~150+ green (LLM faked at the `qwen.*` seam). ⏳ Remaining: framework-axis scoring +
+  root-cause focus (Phase 4), framework-first briefing (Phase 5), Framework Progress strip +
+  hierarchical Scout Report UI (Phase 6). Open design note (carried to Phase 4): reconcile
+  `strength` semantics — pattern weakness-*salience* vs concept/framework *health* (inverse).
+
+**Thu Jul 9 — Memory Core Redesign (dual-axis focus + dual-axis briefing) and UI enhancement:**
+- ✅ 
+
+
 ## 7. Deliverables checklist (Devpost official rules, verified Jul 3)
 
 **Deadline: Jul 9, 2026, 2:00pm PDT.** Judging Jul 10–31; winners ~Aug 7. MemoryAgent prize:
@@ -367,7 +451,7 @@ $7,000 cash + $3,000 credits (+ top-10 honorable mentions $500/$500, top-10 blog
    verbatim in the memory timeline. For the MemoryAgent track, *showing the memory evolve*
    beats any chart.
 7. **Observability on the memory loop** (top recommendation in the review). Log every
-   consolidation run (input observations; patterns created/strengthened/decayed) to a
+   consolidation run (input observations; patterns created/strengthened/fading) to a
    `consolidation_runs` table. That table *is* the memory-timeline UI for free, and it's how
    we debug "why did session 8's briefing say that?" (Day 2–4.)
 
@@ -383,12 +467,48 @@ $7,000 cash + $3,000 credits (+ top-10 honorable mentions $500/$500, top-10 blog
 ### README/deck line (rubric: 30% technical depth)
 
 > Consolidation design follows the cursor + append-only-truth + derived-views pattern used by
-> production agent frameworks (nanobot, Claude Code) — with a structured-ops reflection step
+> production agent frameworks (nanobonotes and clips — the ground truth Rally never editsGt, Claude Code) — with a structured-ops reflection step
 > so decay is mechanical, memory is replayable, and every briefing is traceable to the
 > observations that produced it.
 
 
-## My Scatchpad
-1. raw session log -> several observations -> consolidate (new/resolved/strengthened) -> updated pattern (active/faded/resolved with decaying in consideration during fading) -> breifing (top-K patterns, scores etc.) -> dashboard (scores, streak, focus)
-2. TODO: simple constraint like exact duplicates should be treated as ineffective observation and not be added in the workflow
-3. TODO: strengthen/faded conflict? 
+## My Scratchpad
+TODO: 
+~~1. Enhance accuracy of consolidation~~
+1. Loop prompting and real data test + video accuracy
+
+    ```
+    We are almost finish the memory system building for this project and now step into the polishing result phase.
+
+    I want you, considering youself as a senior full-stack engineer, great product
+    manager and tennis enthuist to build a loop that can evaluate -> analyze ->
+    polish -> evaluate the quality of our three-tier memory design.
+
+    This should include:
+    1. Using current real data from @data/seed_sessions.jsonl and leverage script
+    @backend/scripts/seed_inspect.py to check on each intermediate result changing, such as how raw data becomes to observation, how obs becomes pattern, then pattern becomes concept, finally impact framework and dimension score.
+    2. Generate more raw data that mock different kinds of tennis enthusit and different styles of making notes to test the generalization of the system.
+    3. Question each single intermediate result whether it is reasonable, e.g. if the
+    observation extracted is legit to split raw data to certain error_pattern, outcome,
+    evidence_type, reccurence etc; if certain observation is legit to be assigned an existing pattern or created pattern; if a pattern is legit to be assgiend to certain concept; if the severity score changing is reasonable.
+
+    If there's some section that seems off, dig into the reason behind and make good
+    guess about which part should be attempted and may fix/improve the situation.
+    The attempts you make include but not limited to: 1) user/system prompts
+    changing, different model changing; 2)state transition method changing in fast
+    loop and slow loop; 3) scorig computation changing among their sections; 4)
+    current focus and briefing consideration etc.
+
+    Write down your observation, reasoning process, attempts and the result. Your
+    final attempt should clearly show improvement for the things that you try to
+    resolve in either quantitative and qualitative way.
+
+    Do not worry about video ingestion quality - we will make a separate polishing
+    loop for it.
+
+    Create a new branch for this polishing loop task.
+    ```
+
+2. Bilingual support
+~~3. Hint about about status def~~
+4. Delete obs - what needs to be deleted and the impact of anything related to score

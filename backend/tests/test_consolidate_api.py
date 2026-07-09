@@ -12,20 +12,25 @@ def _fake_chat_obs(prompt, *, system=None, model=None, thinking=False):
     return json.dumps([{
         "stroke": "backhand", "situation": "pushed deep", "outcome": "slice sails long",
         "error_pattern": "slice floats long under depth pressure", "confidence": 0.8,
-        "source_ref": "slice kept sailing long",
+        "source_ref": "slice kept sailing long", "evidence_type": "issue",
     }])
 
 
 def _fake_chat_new(prompt, *, system=None, model=None, thinking=False):
+    # Session 1's single observation gets id 1; group it into a new pattern.
     return json.dumps({
-        "new_patterns": [{"statement": "Backhand slice floats long under depth pressure", "dimension": "backhand"}],
-        "strengthen": [], "resolve": [], "session_ratings": {"backhand": 40},
+        "matches": [],
+        "new_patterns": [{"statement": "Backhand slice floats long under depth pressure",
+                          "dimension": "backhand", "observation_ids": [1]}],
+        "session_ratings": {"backhand": 40},
     })
 
 
 def _fake_chat_strengthen(prompt, *, system=None, model=None, thinking=False):
+    # Session 2's observation gets id 2; match it onto pattern 1 (an 'issue' → reinforce).
     return json.dumps({
-        "new_patterns": [], "strengthen": [1], "resolve": [], "session_ratings": {"backhand": 45},
+        "matches": [{"observation_id": 2, "pattern_id": 1}],
+        "new_patterns": [], "session_ratings": {"backhand": 45},
     })
 
 
@@ -55,7 +60,8 @@ def test_consolidate_creates_pattern_and_score(client, monkeypatch):
 def test_consolidate_no_new_sessions_is_noop(client, monkeypatch):
     monkeypatch.setattr(qwen, "chat", _fake_chat_new)
     body = client.post("/api/consolidate").json()
-    assert body["diff"] == {"new": 0, "reinforced": 0, "decayed": 0, "faded": 0, "resolved": 0}
+    assert body["diff"] == {"new": 0, "reinforced": 0, "improving": 0, "resolved": 0,
+                            "relapsed": 0, "reactivated": 0, "fading": 0, "faded": 0}
     assert client.get("/api/health").json()["consolidation_cursor"] == 0
 
 
@@ -79,7 +85,7 @@ def test_strengthen_across_two_sessions(client, monkeypatch):
     monkeypatch.setattr(qwen, "chat", _fake_chat_obs)
     client.post("/api/sessions", json={"note": "backhand slice long"})
     monkeypatch.setattr(qwen, "chat", _fake_chat_new)
-    client.post("/api/consolidate")  # pattern id 1, strength 0.5
+    client.post("/api/consolidate")  # pattern id 1, severity 0.5
 
     monkeypatch.setattr(qwen, "chat", _fake_chat_obs)
     client.post("/api/sessions", json={"note": "backhand slice long again"})
@@ -88,13 +94,29 @@ def test_strengthen_across_two_sessions(client, monkeypatch):
     assert body["diff"]["reinforced"] == 1
 
     pat = client.get("/api/patterns").json()[0]
-    assert pat["strength"] == 0.65  # 0.5 + 0.3*(1-0.5)
+    assert pat["severity"] == 0.65  # 0.5 + 0.3*(1-0.5)
     assert pat["seen"] == 2         # evidence from both sessions
+
+
+def test_journal_session_carries_consolidation_diff(client, monkeypatch):
+    monkeypatch.setattr(qwen, "chat", _fake_chat_obs)
+    client.post("/api/sessions", json={"note": "backhand slice long"})
+    monkeypatch.setattr(qwen, "chat", _fake_chat_new)
+    client.post("/api/consolidate")
+    journal = client.get("/api/sessions").json()
+    assert journal[0]["consolidation"]["new"] == 1
+
+
+def test_journal_session_without_consolidation_is_null(client, monkeypatch):
+    monkeypatch.setattr(qwen, "chat", _fake_chat_obs)
+    client.post("/api/sessions", json={"note": "not consolidated yet"})
+    journal = client.get("/api/sessions").json()
+    assert journal[0]["consolidation"] is None
 
 
 def test_patterns_include_faded_flag(client):
     conn = db.connect()
-    conn.execute("INSERT INTO patterns (statement,dimension,strength,status) VALUES ('old','serve',0.1,'faded')")
+    conn.execute("INSERT INTO patterns (statement,dimension,severity,status) VALUES ('old','serve',0.1,'faded')")
     conn.commit()
     conn.close()
     assert client.get("/api/patterns").json() == []
@@ -110,4 +132,6 @@ def test_live_two_sessions_build_a_pattern(client):
     r = client.post("/api/consolidate").json()
     assert r["status"] == "ok"
     pats = client.get("/api/patterns").json()
-    assert any(p["dimension"] == "backhand" for p in pats)
+    # A "backhand slice" note extracts as stroke 'slice' (its own dimension); the two
+    # notes should converge on one slice/backhand weakness, not spawn duplicates.
+    assert any(p["dimension"] in ("backhand", "slice") for p in pats)

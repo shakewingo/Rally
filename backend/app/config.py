@@ -3,6 +3,10 @@
 import os
 from pathlib import Path
 
+from dotenv import load_dotenv
+
+load_dotenv(Path(__file__).resolve().parent.parent / ".env")
+
 
 def _env(name: str, default: str | None = None) -> str:
     value = os.getenv(name, default)
@@ -16,6 +20,25 @@ QWEN_BASE_URL = _env("QWEN_BASE_URL", "https://dashscope-intl.aliyuncs.com/compa
 QWEN_CHAT_MODEL = _env("QWEN_CHAT_MODEL", "qwen3.7-plus")
 QWEN_EMBEDDING_MODEL = _env("QWEN_EMBEDDING_MODEL", "text-embedding-v3")
 
+# --- Video ingestion  ---
+QWEN_VL_MODEL = _env("QWEN_VL_MODEL", "qwen3-vl-plus")  # duration cap ~1hr; qwen-vl-max caps ~40s
+QWEN_VL_FPS = float(_env("QWEN_VL_FPS", "2.0"))         # frames sampled/sec → drives token cost
+
+# Video constraints — hard = reject; soft = demo guardrail (VL API enforces the rest).
+VIDEO_ALLOWED_EXTS = (".mp4", ".mov", ".m4v", ".webm")  # common containers Qwen-VL accepts
+VIDEO_CONTENT_TYPES = {".mp4": "video/mp4", ".mov": "video/quicktime",
+                       ".m4v": "video/x-m4v", ".webm": "video/webm"}  # for OSS put + playback
+VIDEO_MAX_MB = 100              # hard: exact on upload; HEAD Content-Length on URL
+VIDEO_MAX_SECONDS = 60          # within qwen3-vl-plus's range; caps cost/latency (client-checked)
+VIDEO_MIN_DIM = 480             # resolution sweet-spot floor (soft, client-hinted)
+VIDEO_MAX_DIM = 2560            # resolution sweet-spot ceiling (soft, client-hinted)
+
+# --- Alibaba OSS (video clips) — lazy so text-only runs without them ---
+OSS_ENDPOINT = os.getenv("OSS_ENDPOINT")
+OSS_BUCKET = os.getenv("OSS_BUCKET")
+OSS_ACCESS_KEY_ID = os.getenv("OSS_ACCESS_KEY_ID")
+OSS_ACCESS_KEY_SECRET = os.getenv("OSS_ACCESS_KEY_SECRET")
+
 DB_PATH = Path(_env("RALLY_DB_PATH", str(Path(__file__).resolve().parent.parent / "rally.db")))
 
 # Built frontend (frontend/dist) — served by FastAPI in production so ECS runs one process.
@@ -23,11 +46,20 @@ FRONTEND_DIST = Path(__file__).resolve().parent.parent.parent / "frontend" / "di
 
 # --- Consolidation / decay (PLAN.md §4.1) — one tunable block ---
 DECAY_FACTOR = 0.85         # active, unreinforced patterns per run
-STRENGTHEN_BOOST = 0.3      # strength += BOOST × (1 − strength)
-FADE_FLOOR = 0.25           # strength below this → status 'faded'
-NEW_PATTERN_STRENGTH = 0.5  # a fresh pattern's starting strength
+STRENGTHEN_BOOST = 0.3      # severity += BOOST × (1 − severity)
+FADE_FLOOR = 0.25           # severity below this → status 'faded'
+NEW_PATTERN_SEVERITY = 0.5  # a fresh pattern's starting severity
 EWMA_ALPHA = 0.35           # score ← ALPHA × rating + (1 − ALPHA) × score
-FOCUS_MIN_STRENGTH = 0.6    # focus = lowest score with an active pattern ≥ this
 
-# --- Briefing (Day 3) ---
-BRIEFING_TOP_PATTERNS = 8   # top active patterns (by strength) fed to the briefing
+# --- State machine gates (redesign §5.4) ---
+RESOLVE_IMPROVEMENTS_K = 2   # improvements to confirm a weakness resolved
+RESOLVE_SILENT_RUNS_S = 2    # runs with no fresh issue to confirm resolved
+REMINDER_ONLY_DECAY_M = 3    # reminder-only runs before a held pattern starts to fade
+
+# --- Slow loop: concept consolidation (redesign §6) ---
+CONCEPT_CADENCE_N = 5        # run the slow loop every N sessions ...
+CONCEPT_UNCLUSTERED_MIN = 3  # ... OR when this many active patterns are still unclustered
+CONCEPT_NEW_MIN_MEMBERS = 1  # min patterns to spawn a new concept (v1: no merge/split)
+
+# --- Briefing  ---
+BRIEFING_TOP_PATTERNS = 8   # top active patterns (by severity) fed to the briefing

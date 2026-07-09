@@ -24,7 +24,12 @@ $SSH_CMD "$ECS_HOST" '
 '
 
 echo "==> Writing /opt/rally/backend/.env"
-printf 'QWENCLOUD_API_KEY=%s\n' "$QWENCLOUD_API_KEY" | $SSH_CMD "$ECS_HOST" 'cat > /opt/rally/backend/.env && chmod 600 /opt/rally/backend/.env'
+{
+  printf 'QWENCLOUD_API_KEY=%s\n' "$QWENCLOUD_API_KEY"
+  for v in QWEN_VL_MODEL QWEN_VL_FPS OSS_ENDPOINT OSS_BUCKET OSS_ACCESS_KEY_ID OSS_ACCESS_KEY_SECRET; do
+    [ -n "${!v:-}" ] && printf '%s=%s\n' "$v" "${!v}"
+  done
+} | $SSH_CMD "$ECS_HOST" 'cat > /opt/rally/backend/.env && chmod 600 /opt/rally/backend/.env'
 
 echo "==> Installing systemd unit"
 $SSH_CMD "$ECS_HOST" 'cat | sudo tee /etc/systemd/system/rally.service >/dev/null && sudo systemctl daemon-reload && sudo systemctl enable rally' \
