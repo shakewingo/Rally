@@ -1,16 +1,21 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
-import type { Briefing, Focus, Framework, Pattern, Scores, Session } from './types'
-import { DIFF_ORDER, TAG_STYLE, dimLabel, frameworkLabel } from './types'
+import type { Briefing, Focus, Framework, Lang, Pattern, Scores, Session } from './types'
+import { DIFF_ORDER, dimLabel, frameworkLabel, tagLabel } from './types'
 import Dashboard from './components/Dashboard'
 import ScoutReport from './components/ScoutReport'
 import Journal from './components/Journal'
+import { useTranslate } from './useTranslate'
+import { useLang } from './LangContext'
 
-function formatDiff(d: Record<string, number>): string {
-  const parts = DIFF_ORDER.filter((k) => d[k]).map((k) => `${d[k]} ${TAG_STYLE[k].label}`)
-  return parts.length
-    ? `Rally updated its notes — ${parts.join(' · ')}`
-    : 'Logged. No memory change this time.'
+function formatDiff(d: Record<string, number>, lang: Lang): string {
+  const parts = DIFF_ORDER.filter((k) => d[k]).map((k) => `${d[k]} ${tagLabel(k, lang)}`)
+  if (parts.length) {
+    return lang === 'zh'
+      ? `Rally 更新了记忆 — ${parts.join(' · ')}`
+      : `Rally updated its notes — ${parts.join(' · ')}`
+  }
+  return lang === 'zh' ? '已记录。本次没有记忆变化。' : 'Logged. No memory change this time.'
 }
 
 const MAX_MB = 100
@@ -40,6 +45,8 @@ function precheckClip(file: File): Promise<string | null> {
 }
 
 function BriefingCard({ briefing, onRefresh, busy }: { briefing: Briefing; onRefresh: () => void; busy: boolean }) {
+  const t = useTranslate()
+  const { lang } = useLang()
   const g = briefing.grounded_in
   return (
     <section
@@ -47,27 +54,27 @@ function BriefingCard({ briefing, onRefresh, busy }: { briefing: Briefing; onRef
       style={{ animationDelay: '180ms', background: 'linear-gradient(180deg,#f0f6f1,#fbf8f2 60%)', borderColor: '#d9e7dd' }}
     >
       <div className="flex items-center justify-between">
-        <div className="eyebrow" style={{ color: 'var(--green)' }}>Before your next session</div>
+        <div className="eyebrow" style={{ color: 'var(--green)' }}>{t('Before your next session')}</div>
         <button onClick={onRefresh} disabled={busy} className="chip disabled:opacity-50" style={{ color: 'var(--muted)', fontWeight: 500 }}>
-          {busy ? 'writing…' : '↻ refresh'}
+          {busy ? t('writing…') : t('↻ refresh')}
         </button>
       </div>
-      <h2 className="heading mt-1" style={{ color: 'var(--ink)' }}>Briefing</h2>
-      <p className="body mt-1.5 whitespace-pre-wrap">{briefing.content}</p>
+      <h2 className="heading mt-1" style={{ color: 'var(--ink)' }}>{t('Briefing')}</h2>
+      <p className="body mt-1.5 whitespace-pre-wrap">{t(briefing.content)}</p>
       <div className="flex flex-wrap gap-2 mt-4">
         {g.focus?.framework && (
           <span className="chip text-white px-2.5 py-1 rounded-full" style={{ background: 'var(--green)' }}>
-            focus: {frameworkLabel(g.focus.framework.framework)}
+            {lang === 'zh' ? '重点：' : 'focus: '}{frameworkLabel(g.focus.framework.framework, lang)}
           </span>
         )}
         {g.focus?.stroke && (
           <span className="chip px-2.5 py-1 rounded-full" style={{ background: '#fff', border: '1px solid #d9e7dd', color: 'var(--green)' }}>
-            stroke: {dimLabel(g.focus.stroke.dimension)}
+            {lang === 'zh' ? '技术：' : 'stroke: '}{dimLabel(g.focus.stroke.dimension, lang)}
           </span>
         )}
         {(g.patterns?.active ?? []).slice(0, 2).map((p, i) => (
           <span key={`p${i}`} className="chip px-2.5 py-1 rounded-full" style={{ background: '#fff', border: '1px solid #d9e7dd', color: '#3f8a5e' }}>
-            {dimLabel(p.dimension)} ×{p.seen}
+            {dimLabel(p.dimension, lang)} ×{p.seen}
           </span>
         ))}
         {g.scores
@@ -76,7 +83,7 @@ function BriefingCard({ briefing, onRefresh, busy }: { briefing: Briefing; onRef
           .slice(0, 3)
           .map((s) => (
             <span key={s.dimension} className="chip px-2.5 py-1 rounded-full" style={{ background: '#fff', border: '1px solid var(--line)', color: 'var(--muted)' }}>
-              {dimLabel(s.dimension)} {s.score}
+              {dimLabel(s.dimension, lang)} {s.score}
               {s.delta > 0 ? '↑' : '↓'}
             </span>
           ))}
@@ -86,6 +93,13 @@ function BriefingCard({ briefing, onRefresh, busy }: { briefing: Briefing; onRef
 }
 
 export default function App() {
+  const t = useTranslate()
+  const { lang, toggleLang } = useLang()
+
+  useEffect(() => {
+    document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en'
+  }, [lang])
+
   const [scores, setScores] = useState<Scores | null>(null)
   const [focus, setFocus] = useState<Focus | null>(null)
   const [frameworks, setFrameworks] = useState<Framework[]>([])
@@ -137,7 +151,7 @@ export default function App() {
     setPlayedAt('')
     setDupPrompt(null)
     const cons = await fetch('/api/consolidate', { method: 'POST' })
-    if (cons.ok) setBanner(formatDiff((await cons.json()).diff))
+    if (cons.ok) setBanner(formatDiff((await cons.json()).diff, lang))
     const brief = await fetch('/api/briefing', { method: 'POST' })
     if (brief.ok) setBriefing(await brief.json())
     await Promise.all([loadScores(), loadFocus(), loadFrameworks(), loadPatterns(), loadSessions()])
@@ -185,7 +199,7 @@ export default function App() {
     setPlayedAt('')
     setClipError(null)
     const cons = await fetch('/api/consolidate', { method: 'POST' })
-    if (cons.ok) setBanner(formatDiff((await cons.json()).diff))
+    if (cons.ok) setBanner(formatDiff((await cons.json()).diff, lang))
     const brief = await fetch('/api/briefing', { method: 'POST' })
     if (brief.ok) setBriefing(await brief.json())
     await Promise.all([loadScores(), loadFocus(), loadFrameworks(), loadPatterns(), loadSessions()])
@@ -229,9 +243,23 @@ export default function App() {
         <header className="rise flex items-end justify-between">
           <div>
             <h1 className="display">Rally</h1>
-            <p className="caption mt-1.5">Your tennis game, remembered.</p>
+            <p className="caption mt-1.5">{t('Your tennis game, remembered.')}</p>
           </div>
-          <div className="eyebrow hidden sm:block">memory-first coach</div>
+          <div className="flex items-center gap-3">
+            <button
+              onClick={toggleLang}
+              className="chip rounded-md px-2.5 py-1 text-[13px] font-semibold transition-colors"
+              style={{
+                border: '1px solid var(--line)',
+                color: 'var(--ink)',
+                background: lang === 'zh' ? 'var(--line)' : 'transparent',
+              }}
+              title={lang === 'en' ? 'Switch to Chinese' : '切换到英文'}
+            >
+              {lang === 'en' ? 'EN / 中' : '中 / EN'}
+            </button>
+            <div className="eyebrow hidden sm:block">{t('memory-first coach')}</div>
+          </div>
         </header>
 
         {scores && <Dashboard scores={scores} focus={focus} frameworks={frameworks} />}
@@ -247,11 +275,10 @@ export default function App() {
           <BriefingCard briefing={briefing} onRefresh={genBriefing} busy={briefingBusy} />
         ) : (
           <section className="card p-6 rise" style={{ animationDelay: '180ms' }}>
-            <div className="eyebrow" style={{ color: 'var(--green)' }}>Before your next session</div>
-            <h2 className="heading mt-1">Briefing</h2>
+            <div className="eyebrow" style={{ color: 'var(--green)' }}>{t('Before your next session')}</div>
+            <h2 className="heading mt-1">{t('Briefing')}</h2>
             <p className="caption mt-1">
-              No briefing yet — Rally writes one from your current memory (top patterns, scores, focus).
-              It appears automatically after you log a session, or generate one now.
+              {t('No briefing yet — Rally writes one from your current memory (top patterns, scores, focus). It appears automatically after you log a session, or generate one now.')}
             </p>
             <button
               onClick={genBriefing}
@@ -259,16 +286,16 @@ export default function App() {
               className="mt-3 rounded-lg px-4 py-2 text-[13px] font-semibold text-white disabled:opacity-40"
               style={{ background: 'var(--green)' }}
             >
-              {briefingBusy ? 'Writing…' : 'Generate briefing'}
+              {briefingBusy ? t('Writing…') : t('Generate briefing')}
             </button>
           </section>
         )}
 
         {/* Log a session */}
         <section className="card p-6 rise" style={{ animationDelay: '260ms' }}>
-          <h2 className="heading">Log a Session</h2>
+          <h2 className="heading">{t('Log a Session')}</h2>
           <p className="caption mt-0.5">
-            Jot down what you worked on. Rally reads between the lines.
+            {t('Jot down what you worked on. Rally reads between the lines.')}
           </p>
 
           <div className="flex items-center gap-1 mt-3 mb-3">
@@ -282,7 +309,7 @@ export default function App() {
                   ? { background: 'var(--ink)', color: '#fff' }
                   : { border: '1px solid var(--line)', color: 'var(--muted)' }}
               >
-                {m === 'text' ? 'Text note' : 'Video clip'}
+                {m === 'text' ? t('Text note') : t('Video clip')}
               </button>
             ))}
           </div>
@@ -293,7 +320,7 @@ export default function App() {
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
                 rows={3}
-                placeholder="Played 2h with Alex. Backhand slice kept sailing long whenever he pushed me deep. Serve felt great — maybe 6 aces."
+                placeholder={t('Played 2h with Alex. Backhand slice kept sailing long whenever he pushed me deep. Serve felt great — maybe 6 aces.')}
                 className="body w-full rounded-xl p-3.5 focus:outline-none focus:ring-2"
                 style={{ border: '1px solid var(--line)', background: '#fffdf8' }}
               />
@@ -311,7 +338,7 @@ export default function App() {
                   className="rounded-lg px-5 py-2.5 text-[13px] font-semibold text-white transition-opacity disabled:opacity-40"
                   style={{ background: 'var(--ink)' }}
                 >
-                  {submitting ? 'Rally is reading…' : 'Add log'}
+                  {submitting ? t('Rally is reading…') : t('Add log')}
                 </button>
               </div>
               {error && <p className="chip" style={{ color: 'var(--clay)', fontWeight: 500 }}>{error}</p>}
@@ -326,7 +353,7 @@ export default function App() {
                   className="chip px-3 py-2 rounded-md cursor-pointer shrink-0"
                   style={{ background: 'var(--ink)', color: '#fff' }}
                 >
-                  Choose clip
+                  {t('Choose clip')}
                   <input
                     type="file"
                     accept="video/*"
@@ -346,7 +373,7 @@ export default function App() {
                   className="caption flex-1 truncate"
                   style={{ color: clipFile ? 'var(--ink)' : 'var(--faint)' }}
                 >
-                  {clipFile ? clipFile.name : 'No clip chosen'}
+                  {clipFile ? clipFile.name : t('No clip chosen')}
                 </span>
                 {clipFile && (
                   <button
@@ -361,13 +388,13 @@ export default function App() {
                 )}
               </div>
               <div className="chip" style={{ color: 'var(--faint)', fontWeight: 500 }}>
-                Tennis clip · mp4/mov · ≤ 60s · ≤ 100 MB · 480–2560px · Rally samples ~2 frames/sec
+                {t('Tennis clip · mp4/mov · ≤ 60s · ≤ 100 MB · 480–2560px · Rally samples ~2 frames/sec')}
               </div>
               <input
                 type="url"
                 value={clipUrl}
                 onChange={(e) => setClipUrl(e.target.value)}
-                placeholder="…or paste a public https://…/clip.mp4 URL"
+                placeholder={t('…or paste a public https://…/clip.mp4 URL')}
                 className="body w-full rounded-lg px-3 py-2"
                 style={{ border: '1px solid var(--line)', background: '#fffdf8' }}
                 disabled={!!clipFile}
@@ -387,7 +414,7 @@ export default function App() {
                   className="rounded-lg px-5 py-2.5 text-[13px] font-semibold text-white transition-opacity disabled:opacity-40"
                   style={{ background: 'var(--ink)' }}
                 >
-                  {submitting ? 'Rally is watching…' : 'Add log'}
+                  {submitting ? t('Rally is watching…') : t('Add log')}
                 </button>
               </div>
               {clipError && <p className="chip" style={{ color: 'var(--clay)', fontWeight: 500 }}>{clipError}</p>}
@@ -398,8 +425,9 @@ export default function App() {
           {dupPrompt && (
             <div className="mt-3 rounded-xl px-4 py-3 caption" style={{ border: '1px solid #e3d6b8', background: '#f8f2e2', color: '#6b5d38' }}>
               <p>
-                This looks identical to {dupPrompt.length > 1 ? 'sessions' : 'a session'} you already logged (
-                {dupPrompt.map((d) => d.played_at ?? d.created_at.slice(0, 10)).join(', ')}). Log it anyway?
+                {dupPrompt.length > 1
+                  ? t(`This looks identical to sessions you already logged (${dupPrompt.map((d) => d.played_at ?? d.created_at.slice(0, 10)).join(', ')}). Log it anyway?`)
+                  : t(`This looks identical to a session you already logged (${dupPrompt.map((d) => d.played_at ?? d.created_at.slice(0, 10)).join(', ')}). Log it anyway?`)}
               </p>
               <div className="flex gap-2 mt-2.5">
                 <button
@@ -408,7 +436,7 @@ export default function App() {
                   className="rounded-lg px-3 py-1.5 text-[12px] font-semibold text-white disabled:opacity-40"
                   style={{ background: '#9a8757' }}
                 >
-                  Log anyway
+                  {t('Log anyway')}
                 </button>
                 <button
                   onClick={() => setDupPrompt(null)}
@@ -416,7 +444,7 @@ export default function App() {
                   className="rounded-lg px-3 py-1.5 text-[12px]"
                   style={{ border: '1px solid #e3d6b8', color: '#6b5d38' }}
                 >
-                  Dismiss
+                  {t('Dismiss')}
                 </button>
               </div>
             </div>
@@ -429,7 +457,7 @@ export default function App() {
         </section>
 
         <footer className="pt-2 pb-6 text-center">
-          <span className="eyebrow">Rally · session 1 gives generic tips · session 8 knows your game</span>
+          <span className="eyebrow">{t('Rally · session 1 gives generic tips · session 8 knows your game')}</span>
         </footer>
       </div>
     </main>
