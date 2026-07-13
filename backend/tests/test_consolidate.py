@@ -9,7 +9,7 @@ import json as _json
 import pytest
 
 from app import config, consolidate, db
-from app.memory import Memory
+from app.agent import MemoryAgent
 from app.consolidate import Consolidator
 
 
@@ -184,12 +184,12 @@ def test_list_patterns_includes_tag(conn):
     conn.execute("INSERT INTO patterns (statement,dimension,severity,status,reinforced_count,last_change) VALUES ('c','slice',0.5,'active',1,'new')")
     conn.execute("INSERT INTO patterns (statement,dimension,severity,status,last_change) VALUES ('d','volley',0.8,'resolved','resolved')")
     conn.execute("INSERT INTO patterns (statement,dimension,severity,status,last_change) VALUES ('e','forehand',0.55,'resolving','improving')")
-    tags = {p["statement"]: p["tag"] for p in Memory(conn).list_patterns()}
+    tags = {p["statement"]: p["tag"] for p in MemoryAgent(conn).list_patterns()}
     assert tags == {"a": "reinforced", "b": "fading", "c": "new", "d": "resolved", "e": "resolving"}
 
 
 def test_get_scores_overall_mean_and_no_focus(conn):
-    s = Memory(conn).get_scores()
+    s = MemoryAgent(conn).get_scores()
     assert len(s["dimensions"]) == 6
     assert s["overall"] == 50.0
     assert "focus" not in s  # focus moved to its own endpoint (get_focus)
@@ -204,10 +204,10 @@ def test_list_patterns_hides_faded_by_default(conn):
     conn.execute("INSERT INTO patterns (statement,dimension,severity,status) VALUES ('a','serve',0.7,'active')")
     conn.execute("INSERT INTO patterns (statement,dimension,severity,status) VALUES ('f','volley',0.1,'faded')")
     conn.execute("INSERT INTO patterns (statement,dimension,severity,status,evidence_json) VALUES ('r','slice',0.8,'resolved','[1,2]')")
-    default = Memory(conn).list_patterns()
+    default = MemoryAgent(conn).list_patterns()
     assert {p["statement"] for p in default} == {"a", "r"}
     assert default[0]["severity"] >= default[-1]["severity"]
-    with_faded = Memory(conn).list_patterns(include_faded=True)
+    with_faded = MemoryAgent(conn).list_patterns(include_faded=True)
     assert {p["statement"] for p in with_faded} == {"a", "f", "r"}
     assert next(p for p in default if p["statement"] == "r")["seen"] == 2
 

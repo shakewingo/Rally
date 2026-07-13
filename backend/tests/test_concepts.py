@@ -8,8 +8,8 @@ import json
 import pytest
 
 from app import qwen
+from app.agent import MemoryAgent, _concept_valence
 from app.consolidate import Consolidator, ConsolidationError
-from app.memory import Memory, concept_severity, concept_valence
 from app.models import Change, Status
 
 
@@ -20,24 +20,24 @@ def _m(severity, status=Status.ACTIVE):
 
 
 def test_concept_severity_empty_is_zero():
-    assert concept_severity([]) == 0.0
+    assert Consolidator.concept_severity([]) == 0.0
 
 
 def test_concept_severity_is_mean_of_members():
-    assert concept_severity([_m(0.7)]) == pytest.approx(0.7)
-    assert concept_severity([_m(0.5), _m(0.5)]) == pytest.approx(0.5)
-    assert concept_severity([_m(0.6), _m(0.3)]) == pytest.approx(0.45)
+    assert Consolidator.concept_severity([_m(0.7)]) == pytest.approx(0.7)
+    assert Consolidator.concept_severity([_m(0.5), _m(0.5)]) == pytest.approx(0.5)
+    assert Consolidator.concept_severity([_m(0.6), _m(0.3)]) == pytest.approx(0.45)
 
 
 def test_concept_severity_counts_resolved_as_zero():
     # a fixed member drags the concept down, not up — resolving lowers severity
-    assert concept_severity(
+    assert Consolidator.concept_severity(
         [_m(0.6), _m(0.4, Status.RESOLVED)]
     ) == pytest.approx(0.3)  # (0.6 + 0) / 2
 
 
 def test_concept_severity_keeps_faded_low_value():
-    assert concept_severity(
+    assert Consolidator.concept_severity(
         [_m(0.6), _m(0.2, Status.FADED)]
     ) == pytest.approx(0.4)  # (0.6 + 0.2) / 2
 
@@ -46,24 +46,24 @@ def test_concept_severity_keeps_faded_low_value():
 
 def test_valence_relapsed_member_regressed():
     members = [{"status": Status.ACTIVE, "last_change": Change.RELAPSED}]
-    assert concept_valence(members) == "regressed"
+    assert _concept_valence(members) == "regressed"
 
 
 def test_valence_any_active_is_weakness():
     members = [{"status": Status.ACTIVE, "last_change": Change.REINFORCED},
                {"status": Status.RESOLVED, "last_change": Change.RESOLVED}]
-    assert concept_valence(members) == "weakness"
+    assert _concept_valence(members) == "weakness"
 
 
 def test_valence_resolving_is_improving():
     members = [{"status": Status.RESOLVING, "last_change": Change.IMPROVING}]
-    assert concept_valence(members) == "improving"
+    assert _concept_valence(members) == "improving"
 
 
 def test_valence_all_settled_is_consolidated():
     members = [{"status": Status.RESOLVED, "last_change": Change.RESOLVED},
                {"status": Status.FADED, "last_change": Change.FADED}]
-    assert concept_valence(members) == "consolidated"
+    assert _concept_valence(members) == "consolidated"
 
 
 # ── parse_concept_ops ───────────────────────────────────────────────────────────
@@ -132,7 +132,7 @@ def test_run_concepts_creates_concept_and_aggregates_severity(conn, monkeypatch)
     assert diff == {"assigned": 0, "created": 1}
     c = conn.execute("SELECT * FROM concepts").fetchone()
     assert c["label"] == "core_engagement" and c["framework"] == "trunk_stability"
-    computed = Memory(conn).list_concepts()[0]
+    computed = MemoryAgent(conn).list_concepts()[0]
     assert computed["severity"] == pytest.approx(0.5)  # mean of two 0.5 members (computed on read)
     assert {r["concept_id"] for r in conn.execute("SELECT concept_id FROM patterns")} == {c["id"]}
 

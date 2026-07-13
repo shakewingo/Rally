@@ -169,6 +169,77 @@ def test_scores_endpoint_includes_streak(client, fake_qwen_ok):
     assert len(scores["dimensions"]) == 6
 
 
+def test_delete_session_preserves_remaining_patterns(client, monkeypatch):
+    """Deleting one session keeps patterns for remaining sessions intact."""
+    # --- helpers: fake extraction + consolidation ---
+    def _fake_extract(prompt, *, system=None, model=None, thinking=False):
+        return json.dumps([{
+            "stroke": "backhand", "situation": "pushed deep", "outcome": "slice sails long",
+            "error_pattern": "slice floats long", "confidence": 0.8,
+            "source_ref": "slice", "evidence_type": "issue",
+        }])
+
+    def _fake_cons_new(prompt, *, system=None, model=None, thinking=False):
+        # Session 1's obs gets id 1
+        return json.dumps({
+            "matches": [],
+            "new_patterns": [{"statement": "BH slice floats", "dimension": "backhand",
+                              "observation_ids": [1]}],
+            "session_ratings": {"backhand": 40},
+        })
+
+    def _fake_cons_new2(prompt, *, system=None, model=None, thinking=False):
+        # Session 2's obs gets id 2
+        return json.dumps({
+            "matches": [],
+            "new_patterns": [{"statement": "Serve toss inconsistent", "dimension": "serve",
+                              "observation_ids": [2]}],
+            "session_ratings": {"serve": 55},
+        })
+
+    # Session 1: backhand issue
+    monkeypatch.setattr(qwen, "chat", _fake_extract)
+    s1 = client.post("/api/sessions", json={"note": "backhand slice long"}).json()
+    monkeypatch.setattr(qwen, "chat", _fake_cons_new)
+    c1 = client.post("/api/consolidate").json()
+    assert c1["status"] == "ok"
+    assert c1["diff"]["new"] == 1
+
+    # Session 2: serve issue
+    monkeypatch.setattr(qwen, "chat", _fake_extract)
+    s2 = client.post("/api/sessions", json={"note": "serve toss inconsistent"}).json()
+    monkeypatch.setattr(qwen, "chat", _fake_cons_new2)
+    c2 = client.post("/api/consolidate").json()
+    assert c2["status"] == "ok"
+    assert c2["diff"]["new"] == 1
+
+    # Verify 2 patterns exist
+    patterns = client.get("/api/patterns").json()
+    assert len(patterns) == 2
+
+    # Delete session 1
+    resp = client.delete(f"/api/sessions/{s1['id']}")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["deleted_session_id"] == s1["id"]
+
+    # Session 2 still exists
+    sessions = client.get("/api/sessions").json()
+    assert len(sessions) == 1
+    assert sessions[0]["id"] == s2["id"]
+
+    # Patterns should still exist (server-side re-consolidation rebuilt them)
+    patterns = client.get("/api/patterns").json()
+    assert len(patterns) >= 1, f"Expected >=1 pattern after delete, got {len(patterns)}"
+    # The serve pattern should survive (session 2 still exists)
+    assert any(p["dimension"] == "serve" for p in patterns), \
+        "Serve pattern from remaining session should survive deletion"
+
+
+def test_delete_nonexistent_session_returns_404(client):
+    assert client.delete("/api/sessions/9999").status_code == 404
+
+
 @pytest.mark.live
 def test_live_extraction_end_to_end(client):
     """Real Qwen call: a realistic note produces at least one grounded observation."""

@@ -609,30 +609,51 @@ class Consolidator:
             self._recompute_concept_severities()
         return {"assigned": assigned, "created": created}
 
+    @staticmethod
+    def concept_severity(members: list[dict]) -> float:
+        """Mean of member severities; resolved members count as ~0. Empty → 0.0."""
+        if not members:
+            return 0.0
+        vals = [0.0 if m["status"] == Status.RESOLVED else m["severity"] for m in members]
+        return round(sum(vals) / len(vals), 6)
+
     def _recompute_concept_severities(self) -> None:
         """Recompute each concept's severity from its member patterns (mean, resolved→0).
 
-        Called after every slow run that changes concept membership. Uses the same
-        `concept_severity` function as the read layer so the stored value and the
-        on-the-fly computation are always identical.
+        Called after every slow run that changes concept membership.
         """
-        from .memory import concept_severity
         for c in self.conn.execute("SELECT id FROM concepts"):
             members = [
                 dict(m) for m in self.conn.execute(
                     "SELECT severity, status FROM patterns WHERE concept_id=?", (c["id"],)
                 )
             ]
-            sev = concept_severity(members)
+            sev = self.concept_severity(members)
             self.conn.execute("UPDATE concepts SET severity=? WHERE id=?", (sev, c["id"]))
 
     def _snapshot_framework_health(self) -> None:
-        """Record one health point per framework for the trend line (§7), at each slow run."""
-        from .memory import Memory  # read layer; local import documents the write→read direction
-        for f in Memory(self.conn).framework_health():
+        """Record one health point per framework for the trend line (§7), at each slow run.
+
+        Computes framework health directly from the DB rather than through the read
+        layer, so the consolidator is self-contained.
+        """
+        from .models import FRAMEWORKS as _FW
+        # Collect all docked patterns by framework.
+        by_fw: dict[str, list[dict]] = {}
+        for p in self.conn.execute(
+            "SELECT p.severity, p.status, c.framework FROM patterns p "
+            "JOIN concepts c ON c.id = p.concept_id"
+        ):
+            by_fw.setdefault(p["framework"], []).append(
+                {"severity": p["severity"], "status": p["status"]}
+            )
+        for fw in _FW:
+            members = by_fw.get(fw, [])
+            severity = self.concept_severity(members)
+            health = round(100 * (1 - severity), 1)
             self.conn.execute(
                 "INSERT INTO framework_score_history (framework, health) VALUES (?, ?)",
-                (f["framework"], f["health"]),
+                (fw, health),
             )
 
     def run_concepts(self) -> dict:

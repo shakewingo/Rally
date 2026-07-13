@@ -201,25 +201,25 @@ def consolidate_concepts_endpoint(agent: MemoryAgent = Depends(get_agent)):
 @app.get("/api/frameworks")
 def get_frameworks(agent: MemoryAgent = Depends(get_agent)):
     """Framework axis: per-framework health / band / trend + its concept tree (§7)."""
-    return agent.memory.framework_health()
+    return agent.framework_health()
 
 
 @app.get("/api/concepts")
 def get_concepts(agent: MemoryAgent = Depends(get_agent)):
     """The emergent framework → concept → pattern tree (Scout Report hierarchy)."""
-    return agent.memory.list_concepts()
+    return agent.list_concepts()
 
 
 @app.get("/api/patterns")
 def get_patterns(include_faded: bool = False, agent: MemoryAgent = Depends(get_agent)):
     """Scouting Report: active + resolved patterns (faded hidden unless include_faded)."""
-    return agent.memory.list_patterns(include_faded=include_faded)
+    return agent.list_patterns(include_faded=include_faded)
 
 
 @app.get("/api/scores")
 def get_scores(agent: MemoryAgent = Depends(get_agent)):
     """Dashboard: six dimension scores + overall + weekly streak."""
-    scores = agent.memory.get_scores()
+    scores = agent.get_scores()
     scores["streak"] = agent.episodes.week_streak()
     return scores
 
@@ -227,7 +227,7 @@ def get_scores(agent: MemoryAgent = Depends(get_agent)):
 @app.get("/api/focus")
 def get_focus(agent: MemoryAgent = Depends(get_agent)):
     """Dual-axis focus: weakest stroke dimension + lowest-health framework."""
-    return agent.memory.get_focus()
+    return agent.get_focus()
 
 
 @app.post("/api/briefing")
