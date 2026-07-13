@@ -461,6 +461,28 @@ English-canonical (traceable); the Chinese view is a derived layer. Plan:
   English; EN↔中 round-trips restore cleanly; a reproduced poisoned cache is discarded and the
   briefing/patterns render Chinese. `tsc --noEmit` clean.
 
+**Mon Jul 13 — Session deletion:**
+- ✅ **Method.** Delete episodic data only (observations, score_history, embeddings, session row).
+  Scores are recalculated by reversing the EWMA: derive each session's implicit rating from
+  consecutive score_history entries (`rating = (score − (1−α) × prev) / α`), then re-apply the
+  ratings for remaining sessions from baseline (50), skipping the deleted one. No LLM calls needed —
+  the math is deterministic.
+- ✅ **Patterns/concepts kept, state transitions untouched.** Reversing state transitions is
+  path-dependent and hard to get right (e.g., if an "improving" event is deleted, it's unclear
+  whether a later "resolved" should revert to "active" or "resolving"). So patterns and concepts
+  are left as-is — they will self-heal in future sessions.
+- ✅ **Orphan cleanup.** Patterns with empty `evidence_json` AND `reinforced_count == 1` are
+  deleted — they were introduced by the deleted session and never reinforced by any other session.
+  Concepts with zero remaining member patterns are also removed. This is safe regardless of whether
+  the session was the latest.
+- ✅ **Trade-off.** Score recalculation is fully reversible (deterministic EWMA math). Pattern/concept
+  state is NOT reversed — the cost is that stale states may linger temporarily, but they self-correct
+  as new sessions are logged. The alternative (wipe-and-re-consolidate from scratch) was rejected
+  because it's slow (LLM calls), non-deterministic, and loses all state-transition history.
+- ✅ **UI.** Custom confirmation modal (replaced `window.confirm`) with a clear hint: "Scores will
+  be recalculated. Pattern and concept states are preserved because state transitions are
+  path-dependent and will self-heal in future sessions."
+
 
 ## 7. Deliverables checklist (Devpost official rules, verified Jul 3)
 
@@ -589,7 +611,7 @@ TODO:
 
 ~~2. Bilingual support~~\
 ~~3. Hint about about status def~~\
-4. Delete obs - what needs to be deleted and the impact of anything related to score\
+~~4. Delete obs - what needs to be deleted and the impact of anything related to score~~\
 ~~5. Deploy in product~~\
 6. Add hint for some definitons in UI\
 7. video clips observation and consolidation improvement

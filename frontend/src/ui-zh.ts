@@ -96,6 +96,10 @@ export const UI_ZH: Record<string, string> = {
   // Delete
   'Delete session': '删除记录',
   '×': '×',
-  'Delete this session? Memory will be re-derived from remaining sessions.':
-    '删除此记录？记忆将从剩余记录中重新推导。',
+  'Delete this session?': '删除此记录？',
+  'Scores will be recalculated. Pattern and concept states may be preserved because state transitions are path-dependent and will self-heal in future sessions.':
+    '评分将重新计算。模式和概念状态可能会被保留，因为状态转换是路径依赖且是不可逆的，将在未来训练中自我修复。',
+  Cancel: '取消',
+  Delete: '删除',
+  'Deleting…': '删除中…',
 }

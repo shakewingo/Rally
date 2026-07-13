@@ -6,7 +6,7 @@ import pytest
 
 from app import qwen
 from app.consolidate import Consolidator
-from app.memory import Memory, pick_focus_framework
+from app.agent import MemoryAgent, _pick_focus_framework
 from app.models import FRAMEWORKS, Status
 
 
@@ -26,7 +26,7 @@ def _concept(conn, label, framework):
 
 
 def _fw(conn, name):
-    return next(f for f in Memory(conn).framework_health() if f["framework"] == name)
+    return next(f for f in MemoryAgent(conn).framework_health() if f["framework"] == name)
 
 
 def test_health_is_inverse_of_severity(conn):
@@ -69,13 +69,13 @@ def test_focus_is_lowest_health_live_framework(conn):
     _pattern(conn, "core loose", severity=0.8, concept_id=c1)       # health 20
     c2 = _concept(conn, "rotation", "kinetic_chain")
     _pattern(conn, "late turn", severity=0.4, concept_id=c2)        # health 60
-    assert pick_focus_framework(Memory(conn).framework_health())["framework"] == "trunk_stability"
+    assert _pick_focus_framework(MemoryAgent(conn).framework_health())["framework"] == "trunk_stability"
 
 
 def test_focus_none_when_no_live_weakness(conn):
     c = _concept(conn, "core", "trunk_stability")
     _pattern(conn, "core fixed", severity=0.6, status=Status.RESOLVED, concept_id=c)
-    assert pick_focus_framework(Memory(conn).framework_health()) is None
+    assert _pick_focus_framework(MemoryAgent(conn).framework_health()) is None
 
 
 def test_stroke_focus_prefers_weakest_dimension_with_patterns(conn):
@@ -84,14 +84,14 @@ def test_stroke_focus_prefers_weakest_dimension_with_patterns(conn):
     conn.execute("UPDATE dimension_scores SET score=43 WHERE dimension='competition'")
     conn.execute("UPDATE dimension_scores SET score=46 WHERE dimension='slice'")
     _pattern(conn, "slice sails long on deep balls", severity=0.7, dimension="slice")
-    stroke = Memory(conn).get_focus()["stroke"]
+    stroke = MemoryAgent(conn).get_focus()["stroke"]
     assert stroke["dimension"] == "slice"
     assert [p["statement"] for p in stroke["top_patterns"]] == ["slice sails long on deep balls"]
 
 
 def test_stroke_focus_falls_back_to_lowest_when_no_dimension_has_patterns(conn):
     conn.execute("UPDATE dimension_scores SET score=43 WHERE dimension='competition'")
-    stroke = Memory(conn).get_focus()["stroke"]
+    stroke = MemoryAgent(conn).get_focus()["stroke"]
     assert stroke["dimension"] == "competition"
     assert stroke["top_patterns"] == []
 
