@@ -382,7 +382,46 @@ spec: `docs/superpowers/specs/2026-07-07-memory-core-redesign-design.md`; plan:
   `strength` semantics — pattern weakness-*salience* vs concept/framework *health* (inverse).
 
 **Thu Jul 9 — Memory Core Redesign (dual-axis focus + dual-axis briefing) and UI enhancement:**
-- ✅ 
+- ✅ Refer `docs/superpowers/plans/2026-07-07-memory-core-redesign.md` and `docs/superpowers/plans/2026-07-09-polishing-loop.md` for more details
+- The polish loop is for using stronger model as a evaluation loop to judge current system quality
+
+**Thu Jul 9 – Fri Jul 10 — Bilingual UI (EN / 中):**
+A manual header toggle switches the whole UI between English and Chinese. Content stays
+English-canonical (traceable); the Chinese view is a derived layer. Plan:
+`docs/superpowers/plans/2026-07-09-bilingual-ai-content.md`.
+
+- ✅ **Method — two translation layers behind one `t()`/`lang` seam.** `LangProvider`
+  (`LangContext`, persists `rally-lang` in localStorage) + a `useTranslate()` hook that returns a
+  `t(text)` fn subscribed via `useSyncExternalStore`.
+  - **(b) Static dictionary — fixed enums & UI chrome, instant, no network.** `DIM_LABEL_ZH`,
+    `FRAMEWORK_LABEL_ZH`, `BAND_LABEL_ZH`, tag `labelZh` in `types.ts` (label fns took a `lang`
+    param, threaded through every call site) + a curated `ui-zh.ts` for all headings/buttons/
+    captions, seeded into the translation cache so the chrome flips instantly.
+  - **(a) Google Translate proxy — free-form AI prose.** `POST /api/translate` (urllib +
+    ThreadPoolExecutor, chunked ~4000 chars) translates briefing text, pattern statements,
+    observations, concept labels; results cached in localStorage.
+  - **Never translated:** `raw_note` (user's verbatim words) and the "Rally" brand; source strings
+    already containing Han are skipped (no zh→zh round-trip).
+- ✅ **Issue 1 — toggle froze the UI in English for 7–22 s.** All ~176 on-screen strings went in
+  one giant batch; the free Google endpoint rate-limited/serialized it. **Fix:** `flush()` splits
+  pending into parallel 24-string chunks and commits each on arrival → progressive, non-blocking.
+- ✅ **Issue 2 — fixed labels never translated (443 DOM nodes stuck English):** dimensions,
+  frameworks, bands, tags, `focus:`/`stroke:`, concept labels rendered via bare label fns.
+  **Fix:** the static-dictionary layer above (label fns now `lang`-aware; concept labels + prose
+  routed through `t()`).
+- ✅ **Issue 3 — `raw_note` was being translated** (spec violation + batch bloat; 67/176 strings
+  were already-Chinese notes). **Fix:** dropped `t(raw_note)`; `t()` early-returns any Han text.
+- ✅ **Issue 4 — cache poisoning (the "briefing/Scout patterns won't translate even after waiting"
+  bug).** The pre-fix giant batch mangled the backend's `---` separator split, so `translations[i]
+  || t` cached the **original English** and persisted it; later builds read that stale value and
+  never re-fetched, so long prose stayed English permanently. **Fix:** versioned the cache key
+  (`rally-zh` → `rally-zh-v2`, legacy key removed on load) and stopped caching identity/empty
+  results (only store a translation that is non-empty and differs from the source, so failures
+  retry instead of poisoning).
+- ✅ **Verification** — drove the real page via Chrome DevTools Protocol (load EN → toggle →
+  measure): ~500 Chinese DOM nodes by 0.3 s (static layer), converging to only **"Rally"** left in
+  English; EN↔中 round-trips restore cleanly; a reproduced poisoned cache is discarded and the
+  briefing/patterns render Chinese. `tsc --noEmit` clean.
 
 **Thu Jul 9 – Fri Jul 10 — Bilingual UI (EN / 中):**
 A manual header toggle switches the whole UI between English and Chinese. Content stays
