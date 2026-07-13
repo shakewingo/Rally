@@ -50,6 +50,27 @@ class EpisodicStore:
         self._finalize(session_id, lambda: ingest.extract_video(video_url))
         return session_id
 
+    def log_session_manual(
+        self, *, source: str, observations: list[Observation], model: str,
+        played_at: str | None = None, raw_note: str = "", media_ref: str | None = None,
+    ) -> int:
+        """Store a session with pre-extracted observations (no model call).
+
+        For polish/replay loops where extraction is done externally — avoids a
+        second model call and lets the caller control the model used.
+        """
+        cur = self.conn.execute(
+            "INSERT INTO sessions (played_at, source, raw_note, media_ref) VALUES (?, ?, ?, ?)",
+            (played_at, source, raw_note, media_ref),
+        )
+        session_id = cur.lastrowid
+        self._insert_observations(session_id, observations)
+        self.conn.execute(
+            "UPDATE sessions SET status='ingested', ingest_model=?, error=NULL WHERE id=?",
+            (model, session_id),
+        )
+        return session_id
+
     def _finalize(self, session_id: int, extract_fn) -> None:
         """Run an extractor, store observations, set status; raw-fallback on failure."""
         try:

@@ -21,7 +21,8 @@ QWEN_CHAT_MODEL = _env("QWEN_CHAT_MODEL", "qwen3.7-plus")
 QWEN_EMBEDDING_MODEL = _env("QWEN_EMBEDDING_MODEL", "text-embedding-v3")
 
 # --- Video ingestion  ---
-QWEN_VL_MODEL = _env("QWEN_VL_MODEL", "qwen3-vl-plus")  # duration cap ~1hr; qwen-vl-max caps ~40s
+QWEN_VL_MODEL = _env("QWEN_VL_MODEL", "qwen3-vl-235b-a22b-instruct")  # best cost-effective choice
+QWEN_VL_JUDGE_MODEL = _env("QWEN_VL_JUDGE_MODEL", "qwen3.5-omni-plus")  # judge: reliable multimodal evaluator
 QWEN_VL_FPS = float(_env("QWEN_VL_FPS", "2.0"))         # frames sampled/sec → drives token cost
 
 # Video constraints — hard = reject; soft = demo guardrail (VL API enforces the rest).

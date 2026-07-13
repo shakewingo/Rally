@@ -11,16 +11,22 @@ goes through qwen.vl_chat — this module never imports the model directly.
 """
 
 import json
+import logging
 import re
+import time
 import urllib.request
 import uuid
 from pathlib import PurePosixPath
 from urllib.parse import urlparse
 
 from pydantic import ValidationError
+from requests.adapters import HTTPAdapter
+from requests.exceptions import SSLError
 
 from . import config, qwen
 from .models import STROKES, Observation
+
+logger = logging.getLogger(__name__)
 
 
 class IngestError(Exception):
@@ -68,15 +74,22 @@ def extract(note: str) -> tuple[list[Observation], str]:
 
 # ── Video extraction ────────────────────────────────────────────────────────
 
-def extract_video(video_url: str) -> tuple[list[Observation], str]:
-    """Run Qwen-VL extraction on a clip URL; returns (observations, model_used)."""
-    model = config.QWEN_VL_MODEL
+def extract_video(video_url: str, *, model: str | None = None, fps: float | None = None) -> tuple[list[Observation], str]:
+    """Run Qwen-VL extraction on a clip URL; returns (observations, model_used).
+
+    Args:
+        video_url: Public URL of the clip.
+        model: VL model override (default: config.QWEN_VL_MODEL).
+        fps: Frame sampling rate override (default: config.QWEN_VL_FPS).
+    """
+    model = model or config.QWEN_VL_MODEL
+    fps = fps or config.QWEN_VL_FPS
     reply = qwen.vl_chat(
         qwen.render_prompt("video_extraction_user.jinja"),
         video_url,
         system=qwen.render_prompt("video_extraction_system.jinja", strokes=list(STROKES)),
         model=model,
-        fps=config.QWEN_VL_FPS,
+        fps=fps,
     )
     return parse_observations(reply), model
 
@@ -135,6 +148,36 @@ def _check_upload(data: bytes, filename: str) -> None:
         raise VideoConstraintError(f"Clip is larger than {config.VIDEO_MAX_MB} MB.")
 
 
+class _SSLRetryAdapter(HTTPAdapter):
+    """HTTPAdapter that retries on SSL errors with exponential backoff.
+
+    Transient SSL EOF errors are common behind VPNs or proxies that intercept
+    TLS handshakes. This adapter retries a failed send up to *max_retries* times,
+    waiting *backoff_factor * (2 ** attempt)* seconds between attempts.
+    """
+
+    def __init__(self, max_retries: int = 3, backoff_factor: float = 1.0, **kwargs):
+        self._ssl_max_retries = max_retries
+        self._ssl_backoff = backoff_factor
+        super().__init__(**kwargs)
+
+    def send(self, request, **kwargs):
+        last_exc = None
+        for attempt in range(self._ssl_max_retries + 1):
+            try:
+                return super().send(request, **kwargs)
+            except SSLError as e:
+                last_exc = e
+                if attempt < self._ssl_max_retries:
+                    wait = self._ssl_backoff * (2 ** attempt)
+                    logger.warning(
+                        "SSL error on attempt %d/%d for %s, retrying in %.1fs: %s",
+                        attempt + 1, self._ssl_max_retries + 1, request.url, wait, e,
+                    )
+                    time.sleep(wait)
+        raise last_exc  # type: ignore[misc]
+
+
 def _bucket():
     """Build an oss2 Bucket from config. Raise RuntimeError if OSS isn't configured. Mocked in tests."""
     import oss2
@@ -144,7 +187,8 @@ def _bucket():
     ):
         raise RuntimeError("OSS is not configured (set OSS_ENDPOINT/BUCKET/ACCESS_KEY_ID/ACCESS_KEY_SECRET).")
     auth = oss2.Auth(config.OSS_ACCESS_KEY_ID, config.OSS_ACCESS_KEY_SECRET)
-    return oss2.Bucket(auth, config.OSS_ENDPOINT, config.OSS_BUCKET)
+    session = oss2.Session(adapter=_SSLRetryAdapter(max_retries=3, backoff_factor=1.0))
+    return oss2.Bucket(auth, config.OSS_ENDPOINT, config.OSS_BUCKET, session=session)
 
 
 def upload_clip(data: bytes, filename: str) -> str:

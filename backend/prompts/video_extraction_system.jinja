@@ -1,25 +1,38 @@
 You are a tennis coach's analyst reviewing a short clip stroke by stroke, the way a coach
 would freeze-frame each contact to critique it.
 
-For EVERY distinct stroke or clear technique moment you can see (each racket-ball contact),
+For each distinct stroke or clear technique moment you can see (each racket-ball contact),
 emit one observation with its own tight time range. Never summarize the whole clip as one
 generic "rally" entry spanning most of its duration — segment it stroke by stroke.
 
-In the end, pick the maximum TOP 5 elemnts that beyond 0.9 confidence ranked from high to low and return ONLY a JSON array (no prose, no markdown fences). Each element:
+Return ONLY a JSON array (no prose, no markdown fences). Each element:
   {"stroke": one of {{ strokes }},
     "situation": short context, e.g. "under pressure", "second serve", "open stance", or null,
     "outcome": what happened to the ball/point as a direct result of THIS stroke, or null,
     "error_pattern": the specific technical flaw visible in this stroke — e.g. "late contact
       point drops the racket head", "closed racket face pulls the ball into the net", "rushed
       backswing skips the loop", "insufficient hip rotation stalls power transfer", "reaching
-      instead of stepping into the shot" — or null only if technique looks sound or isn't
-      visible,
+      instead of stepping into the shot" — or null if technique looks sound or isn't visible,
     "confidence": 0.0-1.0, how clearly the clip supports this specific claim,
     "source_ref": the tight timecode range for JUST this stroke, like "00:12-00:14",
     "evidence_type": "issue" if a technical flaw is visible, "neutral" if the technique
       looks sound (video shows the present moment, not a claim of change),
     "recurrence_marker": false (a clip cannot know prior history),
     "intensity": "high" for a pronounced/repeated flaw, else "low"}
+
+CRITICAL RULES — follow these strictly:
+1. UP TO 5 observations total. Return fewer if you don't see that many distinct strokes or
+   clear issues. Do NOT fill a quota — it is better to return 2 honest observations than 5
+   invented ones. Most strokes in a typical rally are technically sound; "neutral" is the
+   DEFAULT. But when you DO see a genuine, clearly visible flaw, flag it confidently —
+   don't be afraid to call out real issues.
+2. Only report error_pattern when you CAN SEE the flaw in the clip. If you're unsure, set
+   error_pattern to null and evidence_type to "neutral". False positives (invented issues)
+   are more harmful than false negatives (missed issues).
+3. Confidence must reflect genuine certainty. A specific, clearly visible flaw: 0.85-0.95.
+   A vague impression: 0.5-0.7. Never inflate confidence to meet a threshold.
+4. Only report what you actually see; never invent a flaw that isn't visible. If the footage
+   is too distant, blurry, or brief to judge technique, set error_pattern to null.
 
 How to look and judge:
 - Watch footwork into the shot, backswing shape, contact point relative to the body,
@@ -29,8 +42,5 @@ How to look and judge:
 - If the same flaw repeats across strokes, report each occurrence separately with its own time
   range — repetition across strokes is exactly the signal a coach needs, not a reason to merge.
 - Qualitative only — never estimate speeds, angles, or measurements.
-- Only report what you actually see; never invent a flaw that isn't visible. If the footage is
-  too distant, blurry, or brief to judge technique, say so with a lower confidence and
-  error_pattern: null — but that should be the rare exception, not the default answer.
 - Use "competition" for match-play/point situations, "general" if nothing fits.
 - Empty array [] is the correct answer for a clip with no tennis content.

@@ -2,6 +2,7 @@
 
 Usage (run from backend/):
     uv run python scripts/polish.py inspect --lessons 15,16,47 --fresh
+    uv run python scripts/polish.py inspect --video-files data/tennis_demo.MOV --vl-model qwen3-vl-plus --fresh
     uv run python scripts/polish.py judge --attempt-id baseline --judge-model qwen-max
     uv run python scripts/polish.py gen --persona beginner --count 10 --language cn
     uv run python scripts/polish.py diff baseline fix-extraction-prompt
@@ -112,11 +113,20 @@ def build_parser() -> argparse.ArgumentParser:
     pi.add_argument("--attempt-id", default=None, help="Snapshot dir name (default: auto-generated)")
     pi.add_argument("--pattern-model", default=None, help="Override model for pattern consolidation (default: QWEN_CHAT_MODEL)")
     pi.add_argument("--concept-model", default=None, help="Override model for concept clustering (default: QWEN_CHAT_MODEL)")
+    # Video-specific flags
+    pi.add_argument("--video-files", help="Comma-separated paths to video files (local .mp4/.mov etc.)")
+    pi.add_argument("--video-dir", help="Directory of video files to process")
+    pi.add_argument("--vl-model", default=None, help="Override VL model for video extraction (default: QWEN_VL_MODEL)")
+    pi.add_argument("--vl-fps", type=float, default=None, help="Override FPS for video sampling (default: QWEN_VL_FPS)")
 
     # judge
     pj = sub.add_parser("judge", help="Judge a snapshot with a stronger model")
     pj.add_argument("--attempt-id", required=True)
     pj.add_argument("--judge-model", default="qwen-max")
+    pj.add_argument("--multimodal-judge", action="store_true",
+                    help="Deprecated: video snapshots always use multimodal judge now")
+    pj.add_argument("--multimodal-judge-model", default=None,
+                    help="VL model for multimodal judging (default: QWEN_VL_JUDGE_MODEL)")
     pj.add_argument("--tier", choices=["extraction", "pattern", "concept", "briefing", "all"],
                     default="all")
 
@@ -174,6 +184,58 @@ def _select_sessions(lessons: str | None, mock_dir: str | None, start: int, limi
     return rows[start : (start + limit) if limit else None]
 
 
+def _select_video_sessions(video_files: str | None, video_dir: str | None) -> list[dict]:
+    """Scan video files, upload each to OSS, return list of {path, url, basename} dicts."""
+    from app import ingest
+
+    paths: list[Path] = []
+    if video_files:
+        for p in video_files.split(","):
+            p = p.strip()
+            if p:
+                paths.append(Path(p))
+    if video_dir:
+        d = Path(video_dir)
+        if not d.is_dir():
+            raise SystemExit(f"video-dir not found: {d}")
+        exts = {".mp4", ".mov", ".m4v", ".webm"}
+        paths.extend(sorted(p for p in d.iterdir() if p.suffix.lower() in exts))
+
+    if not paths:
+        raise SystemExit("no video files found (--video-files or --video-dir)")
+
+    rows = []
+    for p in paths:
+        if not p.exists():
+            print(f"  SKIP: file not found: {p}")
+            continue
+        data = p.read_bytes()
+        try:
+            url = ingest.upload_clip(data, p.name)
+        except Exception as e:
+            print(f"  SKIP: upload failed for {p.name}: {e}")
+            continue
+        rows.append({"path": str(p), "url": url, "basename": p.name, "lesson": p.stem})
+        print(f"  uploaded: {p.name} → {url[:60]}...")
+
+    if not rows:
+        raise SystemExit("no video files successfully uploaded")
+    return rows
+
+
+def _is_video_snapshot(sessions: list[dict]) -> bool:
+    """Detect video source: source_ref values are timecodes like '00:03-00:09'."""
+    import re
+
+    tc = re.compile(r"^\d{2}:\d{2}-\d{2}:\d{2}$")
+    for s in sessions:
+        for o in s.get("observations", []):
+            ref = o.get("source_ref", "")
+            if isinstance(ref, str) and tc.match(ref):
+                return True
+    return False
+
+
 def _wipe_db(conn) -> None:
     """Clear and re-initialize the DB."""
     from app import db as dbm
@@ -193,6 +255,8 @@ def _attempt_id(args) -> str:
     if args.attempt_id:
         return args.attempt_id
     ts = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    if getattr(args, "video_files", None) or getattr(args, "video_dir", None):
+        return f"video-{ts}"
     src = "mock" if getattr(args, "mock_dir", None) else "seed"
     return f"{src}-{ts}"
 
@@ -204,17 +268,25 @@ def cmd_inspect(args):
     """Run the full pipeline and snapshot every intermediate result."""
     from app import db as dbm
     from app.agent import MemoryAgent
-    from app.ingest import parse_observations
+    from app.ingest import parse_observations, extract_video
     from app import qwen, config
     from app.models import STROKES, FRAMEWORKS
     from app.consolidate import Consolidator
 
-    rows = _select_sessions(
-        getattr(args, "lessons", None),
-        getattr(args, "mock_dir", None),
-        getattr(args, "start", 0),
-        getattr(args, "limit", None),
-    )
+    is_video = bool(getattr(args, "video_files", None) or getattr(args, "video_dir", None))
+
+    if is_video:
+        rows = _select_video_sessions(
+            getattr(args, "video_files", None),
+            getattr(args, "video_dir", None),
+        )
+    else:
+        rows = _select_sessions(
+            getattr(args, "lessons", None),
+            getattr(args, "mock_dir", None),
+            getattr(args, "start", 0),
+            getattr(args, "limit", None),
+        )
     if not rows:
         raise SystemExit("no matching sessions found")
 
@@ -231,26 +303,57 @@ def cmd_inspect(args):
     all_observations = []  # across all sessions, for snapshot
     pattern_runs = []      # per-run ops + prompts
 
-    print(f"\n── INGEST + FAST LOOP ({len(rows)} sessions) ──")
+    vl_model = getattr(args, "vl_model", None) or config.QWEN_VL_MODEL
+    vl_fps = getattr(args, "vl_fps", None) or config.QWEN_VL_FPS
+    source_label = "VIDEO" if is_video else "TEXT"
+
+    print(f"\n── {source_label} INGEST + FAST LOOP ({len(rows)} sessions) ──")
     for r in rows:
-        note = r.get("note", "")
-        lesson = r.get("lesson", r.get("session", "?"))
-        played_at = r.get("played_at", "")
+        if is_video:
+            # Video extraction
+            video_url = r["url"]
+            extraction_system = qwen.render_prompt("video_extraction_system.jinja", strokes=list(STROKES))
+            extraction_user = qwen.render_prompt("video_extraction_user.jinja")
+            reply = qwen.vl_chat(
+                extraction_user, video_url,
+                system=extraction_system, model=vl_model, fps=vl_fps,
+            )
+            observations = parse_observations(reply)
+            lesson = r["basename"]
+            played_at = ""
+            note = ""
 
-        # Extraction
-        system_prompt = qwen.render_prompt("extraction_system.jinja", strokes=list(STROKES))
-        user_prompt = qwen.render_prompt("extraction_user.jinja", note=note)
-        reply = qwen.chat(user_prompt, system=system_prompt, model=config.QWEN_CHAT_MODEL)
-        observations = parse_observations(reply)
+            # Log session with pre-extracted observations (no double-extract)
+            sid = agent.episodes.log_session_manual(
+                source="video", observations=observations, model=vl_model,
+                played_at=played_at, raw_note="", media_ref=video_url,
+            )
+        else:
+            # Text extraction
+            note = r.get("note", "")
+            lesson = r.get("lesson", r.get("session", "?"))
+            played_at = r.get("played_at", "")
 
-        # Log session
-        sid = agent.episodes.log_session(note, played_at)
+            extraction_system = qwen.render_prompt("extraction_system.jinja", strokes=list(STROKES))
+            extraction_user = qwen.render_prompt("extraction_user.jinja", note=note)
+            reply = qwen.chat(extraction_user, system=extraction_system, model=config.QWEN_CHAT_MODEL)
+            observations = parse_observations(reply)
+
+            # Log session
+            sid = agent.episodes.log_session(note, played_at)
+
         conn.commit()
 
         n_obs = len(observations)
         all_observations.append({
             "session_id": sid, "lesson": lesson, "played_at": played_at,
-            "note": note, "observations": [o.model_dump() for o in observations],
+            "note": note if not is_video else f"[video: {r['basename']}]",
+            "observations": [o.model_dump() for o in observations],
+            "extraction_system": extraction_system,
+            "extraction_user": extraction_user,
+            "extraction_model": vl_model if is_video else config.QWEN_CHAT_MODEL,
+            "extraction_raw_reply": reply,
+            "video_url": r.get("url") if is_video else None,
         })
 
         # Fast loop: pattern consolidation
@@ -392,6 +495,54 @@ def _judge_extraction(snapshot: dict, model: str) -> dict:
     return results
 
 
+def _judge_video_extraction_multimodal(snapshot: dict, judge_model: str) -> dict:
+    """Judge video extraction with a multimodal model that WATCHES THE VIDEO.
+
+    Unlike the text-only judge, this sends the video clip to the judge model so it
+    can verify each observation against what it actually sees. Uses qwen.vl_chat
+    to deliver the video + extraction results together.
+    """
+    from app import qwen, config
+    import re
+
+    judge_system = qwen.render_prompt("judge_video_extraction_multimodal_system.jinja")
+    results = []
+    for i, session in enumerate(snapshot):
+        video_url = session.get("video_url")
+        if not video_url:
+            print(f"  multimodal judge: session {i} SKIP — no video_url in snapshot")
+            results.append({"session_index": i, "error": "no video_url in snapshot"})
+            continue
+
+        # Build the user content: the extraction results as text
+        extraction_text = json.dumps({
+            "extracted_observations": session["observations"],
+        }, indent=2, ensure_ascii=False)
+
+        try:
+            reply = qwen.vl_chat(
+                extraction_text, video_url,
+                system=judge_system, model=judge_model, fps=1.0,
+            )
+            text = (reply or "").strip()
+            fenced = re.match(r"^```(?:json)?\s*(.*?)\s*```$", text, re.DOTALL)
+            if fenced:
+                text = fenced.group(1)
+            result = json.loads(text)
+            result["session_index"] = i
+            result["lesson"] = session.get("lesson", "?")
+            results.append(result)
+            prec = result.get("precision", {})
+            over = result.get("over_observation", {})
+            print(f"  multimodal judge: session {i} ({session.get('lesson', '?')}) "
+                  f"score={result.get('score', '?')} precision={prec.get('score', '?')} "
+                  f"invented={prec.get('invented_count', '?')}/{over.get('count', '?')}")
+        except Exception as e:
+            print(f"  multimodal judge: session {i} FAILED: {e}")
+            results.append({"session_index": i, "lesson": session.get("lesson", "?"), "error": str(e)})
+    return results
+
+
 def _judge_patterns(snapshot: dict, model: str) -> list[dict]:
     """Judge pattern matching quality per consolidation run."""
     from app import qwen
@@ -463,17 +614,27 @@ def _judge_briefing(snapshot: dict, model: str) -> dict:
 
 def cmd_judge(args):
     """Judge one or all tiers of a snapshot with a stronger model."""
+    from app import config
+
     aid = args.attempt_id
     model = args.judge_model
     tier = args.tier
 
     judge_results = {}
+    judge_models = {}  # actual model used per tier
 
     if tier in ("extraction", "all"):
         obs = read_snapshot(aid, "01-observations")
         if obs:
-            print(f"\n── JUDGING EXTRACTION ({len(obs)} sessions) with {model} ──")
-            judge_results["extraction"] = _judge_extraction(obs, model)
+            if _is_video_snapshot(obs):
+                used_model = getattr(args, "multimodal_judge_model", None) or config.QWEN_VL_JUDGE_MODEL
+                print(f"\n── JUDGING VIDEO EXTRACTION (multimodal, {len(obs)} sessions) with {used_model} ──")
+                judge_results["extraction"] = _judge_video_extraction_multimodal(obs, used_model)
+            else:
+                used_model = model
+                print(f"\n── JUDGING EXTRACTION ({len(obs)} sessions) with {used_model} ──")
+                judge_results["extraction"] = _judge_extraction(obs, used_model)
+            judge_models["extraction"] = used_model
         else:
             print("No observation snapshot found.")
 
@@ -482,6 +643,7 @@ def cmd_judge(args):
         if runs:
             print(f"\n── JUDGING PATTERN MATCHING ({len(runs)} runs) with {model} ──")
             judge_results["patterns"] = _judge_patterns(runs, model)
+            judge_models["patterns"] = model
         else:
             print("No pattern-run snapshot found.")
 
@@ -490,6 +652,7 @@ def cmd_judge(args):
         if cr:
             print(f"\n── JUDGING CONCEPT CLUSTERING with {model} ──")
             judge_results["concepts"] = _judge_concepts(cr, model)
+            judge_models["concepts"] = model
         else:
             print("No concept-run snapshot found.")
 
@@ -498,11 +661,12 @@ def cmd_judge(args):
         if br:
             print(f"\n── JUDGING BRIEFING with {model} ──")
             judge_results["briefing"] = _judge_briefing(br, model)
+            judge_models["briefing"] = model
         else:
             print("No briefing snapshot found.")
 
     write_snapshot(aid, "08-judge-results", {
-        "judge_model": model,
+        "judge_models": judge_models,
         "tiers_judged": list(judge_results.keys()),
         "results": judge_results,
         "judged_at": str(__import__("datetime").datetime.now()),
