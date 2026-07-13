@@ -92,4 +92,10 @@ export const UI_ZH: Record<string, string> = {
   outcome: '结果',
   error: '错误',
   'no memory change': '无记忆变化',
+
+  // Delete
+  'Delete session': '删除记录',
+  '×': '×',
+  'Delete this session? Memory will be re-derived from remaining sessions.':
+    '删除此记录？记忆将从剩余记录中重新推导。',
 }

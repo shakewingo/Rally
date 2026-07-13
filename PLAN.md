@@ -590,3 +590,6 @@ TODO:
 ~~2. Bilingual support~~\
 ~~3. Hint about about status def~~\
 4. Delete obs - what needs to be deleted and the impact of anything related to score\
+~~5. Deploy in product~~\
+6. Add hint for some definitons in UI\
+7. video clips observation and consolidation improvement

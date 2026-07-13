@@ -64,7 +64,7 @@ function Observations({ items }: { items: Observation[] }) {
   )
 }
 
-function JournalEntry({ s }: { s: Session }) {
+function JournalEntry({ s, onDelete, deleting }: { s: Session; onDelete: (id: number) => void; deleting: boolean }) {
   const t = useTranslate()
   return (
     <li className="relative pl-5">
@@ -76,14 +76,34 @@ function JournalEntry({ s }: { s: Session }) {
         <time className="chip" style={{ color: 'var(--faint)', fontWeight: 500 }}>
           {s.played_at ?? s.created_at.slice(0, 10)}
         </time>
-        {s.status === 'failed' && (
-          <span
-            className="chip"
-            style={{ color: '#9a8757', background: '#f4efe2', padding: '2px 7px', borderRadius: 5 }}
+        <div className="flex items-center gap-2">
+          {s.status === 'failed' && (
+            <span
+              className="chip"
+              style={{ color: '#9a8757', background: '#f4efe2', padding: '2px 7px', borderRadius: 5 }}
+            >
+              {t('saved · analysis pending')}
+            </span>
+          )}
+          <button
+            onClick={() => onDelete(s.id)}
+            disabled={deleting}
+            className="chip disabled:opacity-40"
+            style={{
+              color: 'var(--clay)',
+              fontWeight: 500,
+              cursor: 'pointer',
+              border: '1px solid var(--line)',
+              borderRadius: 6,
+              padding: '1px 7px',
+              fontSize: 13,
+              lineHeight: 1.4,
+            }}
+            title={t('Delete session')}
           >
-            {t('saved · analysis pending')}
-          </span>
-        )}
+            {t('×')}
+          </button>
+        </div>
       </div>
       {s.source === 'video' && s.media_ref ? (
         <video
@@ -104,7 +124,11 @@ function JournalEntry({ s }: { s: Session }) {
   )
 }
 
-export default function Journal({ sessions }: { sessions: Session[] }) {
+export default function Journal({ sessions, onDelete, deleting }: {
+  sessions: Session[]
+  onDelete: (id: number) => void
+  deleting: boolean
+}) {
   const t = useTranslate()
   return (
     <div className="card p-6 rise flex flex-col lg:h-full lg:min-h-0" style={{ animationDelay: '320ms' }}>
@@ -128,7 +152,7 @@ export default function Journal({ sessions }: { sessions: Session[] }) {
         ) : (
           <ul className="space-y-5" style={{ borderLeft: '1px solid var(--line)', marginLeft: '3px' }}>
             {sessions.map((s) => (
-              <JournalEntry key={s.id} s={s} />
+              <JournalEntry key={s.id} s={s} onDelete={onDelete} deleting={deleting} />
             ))}
           </ul>
         )}

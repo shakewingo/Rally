@@ -4,6 +4,7 @@ Day 0 skeleton: health check, DB init, one live Qwen call, and static serving of
 built frontend so a single uvicorn process runs the whole product on ECS.
 """
 
+import logging
 import sqlite3
 from contextlib import asynccontextmanager
 
@@ -15,9 +16,17 @@ from pydantic import BaseModel, field_validator, model_validator
 from . import config, db, ingest, qwen
 from .agent import MemoryAgent
 
+logger = logging.getLogger("rally")
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(name)s %(levelname)s %(message)s",
+        handlers=[logging.StreamHandler()],
+        force=True,  # override any uvicorn-configured handlers
+    )
     db.init_db()
     yield
 
@@ -42,7 +51,51 @@ def health(conn: sqlite3.Connection = Depends(db.get_db)):
         "db": str(config.DB_PATH),
         "tables": tables,
         "consolidation_cursor": int(cursor["value"]) if cursor else None,
+        "credentials": {
+            "oss_id_set": bool(config.OSS_ACCESS_KEY_ID),
+            "oss_secret_set": bool(config.OSS_ACCESS_KEY_SECRET),
+            "alimt_id_set": bool(config.ALIMT_ACCESS_KEY_ID),
+            "alimt_secret_set": bool(config.ALIMT_ACCESS_KEY_SECRET),
+            "mt_configured": bool(config.ALIMT_ACCESS_KEY_ID and config.ALIMT_ACCESS_KEY_SECRET),
+        },
     }
+
+
+@app.get("/api/health/mt")
+def health_mt():
+    """Quick diagnostic: test the Alibaba MT SDK with a one-word ping."""
+    import json
+
+    if not config.ALIMT_ACCESS_KEY_ID or not config.ALIMT_ACCESS_KEY_SECRET:
+        return {"status": "no_credentials"}
+
+    from aliyunsdkcore.client import AcsClient
+    from aliyunsdkalimt.request.v20181012 import TranslateGeneralRequest
+
+    client = AcsClient(
+        config.ALIMT_ACCESS_KEY_ID,
+        config.ALIMT_ACCESS_KEY_SECRET,
+        config.ALIMT_REGION,
+    )
+    try:
+        req = TranslateGeneralRequest.TranslateGeneralRequest()
+        req.set_SourceLanguage("en")
+        req.set_TargetLanguage("zh")
+        req.set_SourceText("hello")
+        req.set_FormatType("text")
+        req.set_Scene("general")
+        req.set_method("POST")
+        resp = client.do_action_with_exception(req)
+        data = json.loads(resp)
+        return {
+            "status": "ok",
+            "code": data.get("Code"),
+            "translated": data.get("Data", {}).get("Translated"),
+            "detected_language": data.get("Data", {}).get("DetectedLanguage"),
+        }
+    except Exception as exc:
+        logger.exception("MT health check failed")
+        return {"status": "error", "error": f"{type(exc).__name__}: {exc}"}
 
 
 @app.get("/api/hello-qwen")
@@ -127,6 +180,12 @@ def list_sessions(agent: MemoryAgent = Depends(get_agent)):
     return agent.episodes.list_sessions()
 
 
+@app.delete("/api/sessions/{session_id}")
+def delete_session(session_id: int, agent: MemoryAgent = Depends(get_agent)):
+    """Delete a session and re-derive all memory from remaining episodes."""
+    return agent.delete_session(session_id)
+
+
 @app.post("/api/consolidate")
 def consolidate_endpoint(agent: MemoryAgent = Depends(get_agent)):
     """Consolidate sessions past the cursor into patterns + scores; returns the diff."""
@@ -185,8 +244,6 @@ def read_briefing(agent: MemoryAgent = Depends(get_agent)):
 
 # ---- Translation proxy (CORS workaround) -----------------------------------------
 
-GOOGLE_TRANSLATE_URL = "https://translate.googleapis.com/translate_a/single"
-
 
 class TranslateIn(BaseModel):
     texts: list[str]
@@ -194,30 +251,49 @@ class TranslateIn(BaseModel):
 
 @app.post("/api/translate")
 def translate(body: TranslateIn):
-    """Proxy to Google Translate API. Uses urllib + ThreadPoolExecutor for speed."""
+    """Proxy to Alibaba Cloud Machine Translation. Uses ThreadPoolExecutor for speed."""
     import json
-    import urllib.request
-    import urllib.parse
     from concurrent.futures import ThreadPoolExecutor, as_completed
+
+    from aliyunsdkcore.client import AcsClient
+    from aliyunsdkalimt.request.v20181012 import TranslateGeneralRequest
 
     texts = body.texts
     if not texts:
         return {"translations": []}
 
+    if not config.ALIMT_ACCESS_KEY_ID or not config.ALIMT_ACCESS_KEY_SECRET:
+        print("RALLY-MT: no credentials — ALIMT_ACCESS_KEY_ID or OSS_ACCESS_KEY_ID missing", flush=True)
+        return {"translations": texts}
+
+    # One client per request (reused across chunks and retries).
+    client = AcsClient(
+        config.ALIMT_ACCESS_KEY_ID,
+        config.ALIMT_ACCESS_KEY_SECRET,
+        config.ALIMT_REGION,
+    )
+
     sep = "\n\n---\n\n"
 
     def _call(text: str, retries: int = 2) -> str:
-        params = urllib.parse.urlencode({
-            "client": "gtx", "sl": "auto", "tl": "zh", "dt": "t", "q": text,
-        })
-        url = f"{GOOGLE_TRANSLATE_URL}?{params}"
         for attempt in range(retries + 1):
             try:
-                with urllib.request.urlopen(url, timeout=10) as resp:
-                    data = json.loads(resp.read())
-                    # Google returns per-sentence entries; join all for full text.
-                    return ''.join(s[0] for s in data[0] if s[0]) if data[0] else text
+                req = TranslateGeneralRequest.TranslateGeneralRequest()
+                req.set_SourceLanguage("auto")
+                req.set_TargetLanguage("zh")
+                req.set_SourceText(text)
+                req.set_FormatType("text")
+                req.set_Scene("general")
+                req.set_method("POST")
+                resp = client.do_action_with_exception(req)
+                data = json.loads(resp)
+                translated = data.get("Data", {}).get("Translated", "")
+                return translated if translated else text
             except Exception:
+                logger.exception(
+                    "Alibaba MT call failed (attempt %s/%s, text len=%s)",
+                    attempt + 1, retries + 1, len(text),
+                )
                 if attempt == retries:
                     return text
         return text

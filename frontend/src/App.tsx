@@ -116,6 +116,7 @@ export default function App() {
   const [error, setError] = useState<string | null>(null)
   const [banner, setBanner] = useState<string | null>(null)
   const [briefingBusy, setBriefingBusy] = useState(false)
+  const [deleting, setDeleting] = useState(false)
   const [dupPrompt, setDupPrompt] = useState<
     { id: number; played_at: string | null; created_at: string }[] | null
   >(null)
@@ -234,6 +235,24 @@ export default function App() {
       /* ignore */
     } finally {
       setBriefingBusy(false)
+    }
+  }
+
+  async function deleteSession(id: number) {
+    if (!window.confirm(t('Delete this session? Memory will be re-derived from remaining sessions.'))) return
+    setDeleting(true)
+    setError(null)
+    try {
+      const r = await fetch(`/api/sessions/${id}`, { method: 'DELETE' })
+      if (!r.ok) throw new Error(`HTTP ${r.status}`)
+      // Re-consolidate from remaining sessions (can take 10-30s via Qwen).
+      await fetch('/api/consolidate', { method: 'POST' })
+      await fetch('/api/concepts/consolidate', { method: 'POST' })
+      await Promise.all([loadScores(), loadFocus(), loadFrameworks(), loadPatterns(), loadSessions(), loadBriefing()])
+    } catch (e) {
+      setError(String(e))
+    } finally {
+      setDeleting(false)
     }
   }
 
@@ -453,7 +472,7 @@ export default function App() {
 
         <section className="grid gap-4 lg:grid-cols-2 lg:h-[600px]">
           <ScoutReport patterns={patterns} />
-          <Journal sessions={sessions} />
+          <Journal sessions={sessions} onDelete={deleteSession} deleting={deleting} />
         </section>
 
         <footer className="pt-2 pb-6 text-center">

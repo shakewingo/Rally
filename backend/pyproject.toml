@@ -12,6 +12,8 @@ dependencies = [
     "oss2>=2.19.1",
     "python-multipart>=0.0.32",
     "python-dotenv>=1.0",
+    "aliyun-python-sdk-core>=2.15",
+    "aliyun-python-sdk-alimt>=3.0",
 ]
 
 [dependency-groups]

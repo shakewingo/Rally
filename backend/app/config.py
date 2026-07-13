@@ -39,6 +39,11 @@ OSS_BUCKET = os.getenv("OSS_BUCKET")
 OSS_ACCESS_KEY_ID = os.getenv("OSS_ACCESS_KEY_ID")
 OSS_ACCESS_KEY_SECRET = os.getenv("OSS_ACCESS_KEY_SECRET")
 
+# --- Alibaba Cloud Machine Translation (reuses OSS credentials by default) ---
+ALIMT_ACCESS_KEY_ID = os.getenv("ALIMT_ACCESS_KEY_ID", OSS_ACCESS_KEY_ID)
+ALIMT_ACCESS_KEY_SECRET = os.getenv("ALIMT_ACCESS_KEY_SECRET", OSS_ACCESS_KEY_SECRET)
+ALIMT_REGION = os.getenv("ALIMT_REGION", "cn-hangzhou")
+
 DB_PATH = Path(_env("RALLY_DB_PATH", str(Path(__file__).resolve().parent.parent / "rally.db")))
 
 # Built frontend (frontend/dist) — served by FastAPI in production so ECS runs one process.

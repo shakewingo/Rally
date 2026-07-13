@@ -27,3 +27,8 @@
 
     ```
     - Use block comments or inline comments and action Items (TODOs) only to express the operation logic/function/concerns. Do not add comments about a one-time bug-fixing unless it is necessary to let reviewers be aware.
+
+
+## Imported Claude Cowork project instructions
+
+https://www.qwencloud.com/challenge/hackathon

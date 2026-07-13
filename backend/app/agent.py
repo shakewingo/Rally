@@ -11,9 +11,12 @@ single object, so endpoints read as `agent.memory.list_patterns()`,
 import json
 import sqlite3
 
+from fastapi import HTTPException
+
 from . import config, qwen
 from .consolidate import Consolidator
 from .memory import Memory
+from .models import DIMENSIONS
 from .sessions import EpisodicStore
 
 
@@ -40,6 +43,45 @@ class MemoryAgent:
             (content, json.dumps(ctx)),
         )
         return {"briefing_id": cur.lastrowid, "content": content, "grounded_in": ctx}
+
+    def delete_session(self, session_id: int) -> dict:
+        """Delete a session and wipe derived state; re-derive is a separate call.
+
+        Re-consolidation calls Qwen and can take 10-30s — too long for a single
+        synchronous request. The caller re-consolidates in a follow-up request.
+        """
+        row = self.conn.execute(
+            "SELECT id FROM sessions WHERE id=?", (session_id,)
+        ).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Session not found")
+
+        self.conn.execute("DELETE FROM observations WHERE session_id=?", (session_id,))
+        self.conn.execute("DELETE FROM score_history WHERE session_id=?", (session_id,))
+        self.conn.execute(
+            "DELETE FROM embeddings WHERE kind='session' AND ref_id=?", (session_id,)
+        )
+        self.conn.execute("DELETE FROM sessions WHERE id=?", (session_id,))
+
+        self.conn.execute("DELETE FROM patterns")
+        self.conn.execute("DELETE FROM concepts")
+        self.conn.execute("DELETE FROM consolidation_runs")
+        self.conn.execute("DELETE FROM concept_runs")
+        self.conn.execute("DELETE FROM framework_score_history")
+        self.conn.execute("DELETE FROM briefings")
+        self.conn.execute("DELETE FROM embeddings WHERE kind='pattern'")
+
+        self.conn.execute("DELETE FROM dimension_scores")
+        for dim in DIMENSIONS:
+            self.conn.execute(
+                "INSERT INTO dimension_scores (dimension) VALUES (?)", (dim,)
+            )
+
+        self.conn.execute(
+            "UPDATE meta SET value='0' WHERE key IN ('consolidation_cursor','concept_cursor')"
+        )
+
+        return {"deleted_session_id": session_id, "needs_consolidation": True}
 
     def latest_brief(self) -> dict | None:
         """The most recent stored briefing, with its grounding, or None."""
