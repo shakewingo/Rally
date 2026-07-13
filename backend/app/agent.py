@@ -102,23 +102,25 @@ class MemoryAgent:
     # ── Session deletion ────────────────────────────────────────────────────
 
     def delete_session(self, session_id: int) -> dict:
-        """Delete a session and re-derive all memory from remaining episodes.
+        """Delete a session and its episodic records, recalculate scores by
+        reversing EWMA, and leave pattern/concept state transitions untouched.
 
-        Wipes derived state, then re-consolidates patterns + concepts + briefing
-        server-side in one atomic request. The Qwen calls may take 10-30s for
-        large histories, but the operation is rare (session deletion) and data
-        integrity is more important than response time.
+        Pattern/concept status and framework health are NOT recalculated because
+        state transitions are hard to reverse deterministically (e.g., if an
+        "improving" event is deleted, it's unclear whether a subsequent "resolved"
+        should revert to "active" or "resolving"). Scores CAN be reversed because
+        the implicit rating is derivable from consecutive score_history entries.
         """
-        import logging
-        logger = logging.getLogger("rally")
-
         row = self.conn.execute(
             "SELECT id FROM sessions WHERE id=?", (session_id,)
         ).fetchone()
         if row is None:
             raise HTTPException(status_code=404, detail="Session not found")
 
-        # 1. Delete session-specific data (episodic truth — the only thing we remove).
+        # 1. Reverse EWMA scores before deleting score_history (need the old data).
+        self._reverse_scores_for_deletion(session_id)
+
+        # 2. Delete session-specific episodic data.
         self.conn.execute("DELETE FROM observations WHERE session_id=?", (session_id,))
         self.conn.execute("DELETE FROM score_history WHERE session_id=?", (session_id,))
         self.conn.execute(
@@ -126,57 +128,86 @@ class MemoryAgent:
         )
         self.conn.execute("DELETE FROM sessions WHERE id=?", (session_id,))
 
-        # 2. Wipe derived state (patterns, concepts, scores, runs, briefings).
-        self.conn.execute("DELETE FROM patterns")
-        self.conn.execute("DELETE FROM concepts")
-        self.conn.execute("DELETE FROM consolidation_runs")
-        self.conn.execute("DELETE FROM concept_runs")
-        self.conn.execute("DELETE FROM framework_score_history")
-        self.conn.execute("DELETE FROM briefings")
-        self.conn.execute("DELETE FROM embeddings WHERE kind='pattern'")
+        # 3. Clean up evidence_json: remove the deleted session_id from every
+        #    pattern's supporting-evidence list so "seen N×" stays accurate.
+        #    Track patterns that become orphaned (no evidence left).
+        orphaned_patterns: list[int] = []
+        for p in self.conn.execute("SELECT id, evidence_json, reinforced_count FROM patterns"):
+            try:
+                evidence = json.loads(p["evidence_json"] or "[]")
+            except (json.JSONDecodeError, TypeError):
+                continue
+            cleaned = [sid for sid in evidence if sid != session_id]
+            if len(cleaned) != len(evidence):
+                self.conn.execute(
+                    "UPDATE patterns SET evidence_json=? WHERE id=?",
+                    (json.dumps(cleaned), p["id"]),
+                )
+            if not cleaned and p["reinforced_count"] == 1:
+                orphaned_patterns.append(p["id"])
 
-        self.conn.execute("DELETE FROM dimension_scores")
-        for dim in DIMENSIONS:
-            self.conn.execute(
-                "INSERT INTO dimension_scores (dimension) VALUES (?)", (dim,)
-            )
+        # 4. Clean up orphaned patterns: empty evidence_json + reinforced_count == 1
+        #    means the pattern was introduced by the deleted session and never
+        #    reinforced by any later session — safe to delete regardless of whether
+        #    the session was the latest.
+        for pid in orphaned_patterns:
+            self.conn.execute("DELETE FROM embeddings WHERE kind='pattern' AND ref_id=?", (pid,))
+            self.conn.execute("DELETE FROM patterns WHERE id=?", (pid,))
 
+        # Remove concepts that now have zero member patterns.
         self.conn.execute(
-            "UPDATE meta SET value='0' WHERE key IN ('consolidation_cursor','concept_cursor')"
+            "DELETE FROM concepts WHERE id NOT IN ("
+            "SELECT DISTINCT concept_id FROM patterns WHERE concept_id IS NOT NULL)"
         )
 
-        # 3. Re-derive from remaining sessions (server-side, atomic).
-        remaining = self.conn.execute(
-            "SELECT COUNT(*) AS c FROM sessions WHERE status='ingested'"
-        ).fetchone()["c"]
+        return {"deleted_session_id": session_id}
 
-        result: dict = {"deleted_session_id": session_id}
-        if remaining == 0:
-            result["consolidated"] = "no_remaining_sessions"
-            return result
+    def _reverse_scores_for_deletion(self, session_id: int) -> None:
+        """Recalculate dimension scores by reversing the EWMA for the deleted session.
 
-        try:
-            pattern_run = self.consolidator.run_pattern()
-            result["pattern_run"] = pattern_run["status"]
-        except Exception:
-            logger.exception("Pattern re-consolidation failed after session deletion")
-            result["pattern_run"] = "failed"
+        Derives each session's implicit rating from consecutive score_history entries,
+        then recomputes scores for remaining sessions from the baseline (50), skipping
+        the deleted session. Updates both score_history and dimension_scores.
+        """
+        alpha = config.EWMA_ALPHA
 
-        try:
-            concept_run = self.consolidator.run_concepts()
-            result["concept_run"] = concept_run["status"]
-        except Exception:
-            logger.exception("Concept re-consolidation failed after session deletion")
-            result["concept_run"] = "failed"
+        for dim in DIMENSIONS:
+            rows = self.conn.execute(
+                "SELECT id, session_id, score FROM score_history "
+                "WHERE dimension=? ORDER BY session_id",
+                (dim,),
+            ).fetchall()
+            if not rows:
+                continue
 
-        try:
-            self.brief()
-            result["briefing"] = "regenerated"
-        except Exception:
-            logger.exception("Briefing re-generation failed after session deletion")
-            result["briefing"] = "failed"
+            # Derive implicit ratings from consecutive scores.
+            # rating_i = (score_i - (1 - alpha) * score_prev) / alpha
+            prev_score = 50.0  # baseline
+            entries: list[tuple[int, int, float, float]] = []  # (row_id, session_id, rating, old_score)
+            for r in rows:
+                rating = (r["score"] - (1 - alpha) * prev_score) / alpha
+                entries.append((r["id"], r["session_id"], rating, r["score"]))
+                prev_score = r["score"]
 
-        return result
+            # Recompute scores for remaining sessions, skipping the deleted one.
+            prev_score = 50.0
+            last_score = 50.0
+            for row_id, sid, rating, _old_score in entries:
+                if sid == session_id:
+                    continue
+                new_score = alpha * rating + (1 - alpha) * prev_score
+                self.conn.execute(
+                    "UPDATE score_history SET score=? WHERE id=?",
+                    (round(new_score, 6), row_id),
+                )
+                prev_score = new_score
+                last_score = new_score
+
+            # Update the current dimension score.
+            self.conn.execute(
+                "UPDATE dimension_scores SET score=?, updated_at=datetime('now') WHERE dimension=?",
+                (round(last_score, 6), dim),
+            )
 
     # ── Patterns (Tier 2 read) ──────────────────────────────────────────────
 

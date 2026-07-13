@@ -170,7 +170,7 @@ def test_scores_endpoint_includes_streak(client, fake_qwen_ok):
 
 
 def test_delete_session_preserves_remaining_patterns(client, monkeypatch):
-    """Deleting one session keeps patterns for remaining sessions intact."""
+    """Deleting one session: orphaned patterns removed, scores reversed, non-orphaned patterns kept."""
     # --- helpers: fake extraction + consolidation ---
     def _fake_extract(prompt, *, system=None, model=None, thinking=False):
         return json.dumps([{
@@ -197,6 +197,8 @@ def test_delete_session_preserves_remaining_patterns(client, monkeypatch):
             "session_ratings": {"serve": 55},
         })
 
+    alpha = 0.35  # EWMA_ALPHA
+
     # Session 1: backhand issue
     monkeypatch.setattr(qwen, "chat", _fake_extract)
     s1 = client.post("/api/sessions", json={"note": "backhand slice long"}).json()
@@ -217,6 +219,11 @@ def test_delete_session_preserves_remaining_patterns(client, monkeypatch):
     patterns = client.get("/api/patterns").json()
     assert len(patterns) == 2
 
+    # Record scores before deletion
+    scores_before = client.get("/api/scores").json()
+    bh_before = next(d["score"] for d in scores_before["dimensions"] if d["dimension"] == "backhand")
+    serve_before = next(d["score"] for d in scores_before["dimensions"] if d["dimension"] == "serve")
+
     # Delete session 1
     resp = client.delete(f"/api/sessions/{s1['id']}")
     assert resp.status_code == 200
@@ -228,12 +235,84 @@ def test_delete_session_preserves_remaining_patterns(client, monkeypatch):
     assert len(sessions) == 1
     assert sessions[0]["id"] == s2["id"]
 
-    # Patterns should still exist (server-side re-consolidation rebuilt them)
+    # Backhand pattern is orphaned (empty evidence, reinforced_count=1) → deleted.
+    # Serve pattern survives (still has evidence from session 2).
     patterns = client.get("/api/patterns").json()
-    assert len(patterns) >= 1, f"Expected >=1 pattern after delete, got {len(patterns)}"
-    # The serve pattern should survive (session 2 still exists)
-    assert any(p["dimension"] == "serve" for p in patterns), \
-        "Serve pattern from remaining session should survive deletion"
+    assert len(patterns) == 1, f"Expected 1 pattern after delete, got {len(patterns)}"
+    assert patterns[0]["dimension"] == "serve", \
+        "Serve pattern should survive; backhand pattern should be removed as orphaned"
+
+    # Scores: backhand should revert to baseline 50 (its only session was deleted).
+    scores_after = client.get("/api/scores").json()
+    bh_after = next(d["score"] for d in scores_after["dimensions"] if d["dimension"] == "backhand")
+    assert bh_after == 50.0, \
+        f"Backhand score should revert to 50 after deleting its only session, got {bh_after}"
+
+    # Serve score should be unchanged (session 2 still exists).
+    serve_after = next(d["score"] for d in scores_after["dimensions"] if d["dimension"] == "serve")
+    assert serve_after == serve_before, \
+        f"Serve score should be unchanged, was {serve_before}, got {serve_after}"
+
+
+def test_delete_latest_session_cleans_orphaned_patterns(client, monkeypatch):
+    """Deleting the latest session removes patterns/concepts it introduced."""
+    def _fake_extract(prompt, *, system=None, model=None, thinking=False):
+        return json.dumps([{
+            "stroke": "backhand", "situation": "pushed deep", "outcome": "slice sails long",
+            "error_pattern": "slice floats long", "confidence": 0.8,
+            "source_ref": "slice", "evidence_type": "issue",
+        }])
+
+    def _fake_cons_new(prompt, *, system=None, model=None, thinking=False):
+        return json.dumps({
+            "matches": [],
+            "new_patterns": [{"statement": "BH slice floats", "dimension": "backhand",
+                              "observation_ids": [1]}],
+            "session_ratings": {"backhand": 40},
+        })
+
+    def _fake_cons_new2(prompt, *, system=None, model=None, thinking=False):
+        return json.dumps({
+            "matches": [],
+            "new_patterns": [{"statement": "Serve toss inconsistent", "dimension": "serve",
+                              "observation_ids": [2]}],
+            "session_ratings": {"serve": 55},
+        })
+
+    # Session 1: backhand issue
+    monkeypatch.setattr(qwen, "chat", _fake_extract)
+    s1 = client.post("/api/sessions", json={"note": "backhand slice long"}).json()
+    monkeypatch.setattr(qwen, "chat", _fake_cons_new)
+    c1 = client.post("/api/consolidate").json()
+    assert c1["status"] == "ok"
+    assert c1["diff"]["new"] == 1
+
+    # Session 2: serve issue (latest)
+    monkeypatch.setattr(qwen, "chat", _fake_extract)
+    s2 = client.post("/api/sessions", json={"note": "serve toss inconsistent"}).json()
+    monkeypatch.setattr(qwen, "chat", _fake_cons_new2)
+    c2 = client.post("/api/consolidate").json()
+    assert c2["status"] == "ok"
+    assert c2["diff"]["new"] == 1
+
+    assert len(client.get("/api/patterns").json()) == 2
+
+    # Delete session 2 (latest) — its serve pattern should be removed.
+    resp = client.delete(f"/api/sessions/{s2['id']}")
+    assert resp.status_code == 200
+
+    patterns = client.get("/api/patterns").json()
+    assert len(patterns) == 1, f"Expected 1 pattern after deleting latest, got {len(patterns)}"
+    assert patterns[0]["dimension"] == "backhand", \
+        "Only backhand pattern (from session 1) should survive"
+
+    # Delete session 1 (now latest) — its pattern is also orphaned.
+    resp = client.delete(f"/api/sessions/{s1['id']}")
+    assert resp.status_code == 200
+
+    patterns = client.get("/api/patterns").json()
+    assert len(patterns) == 0, \
+        "Backhand pattern removed because session 1 is now the latest and its pattern is orphaned"
 
 
 def test_delete_nonexistent_session_returns_404(client):

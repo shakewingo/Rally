@@ -117,6 +117,7 @@ export default function App() {
   const [banner, setBanner] = useState<string | null>(null)
   const [briefingBusy, setBriefingBusy] = useState(false)
   const [deleting, setDeleting] = useState(false)
+  const [pendingDelete, setPendingDelete] = useState<number | null>(null)
   const [dupPrompt, setDupPrompt] = useState<
     { id: number; played_at: string | null; created_at: string }[] | null
   >(null)
@@ -239,13 +240,12 @@ export default function App() {
   }
 
   async function deleteSession(id: number) {
-    if (!window.confirm(t('Delete this session? Memory will be re-derived from remaining sessions.'))) return
+    setPendingDelete(null)
     setDeleting(true)
     setError(null)
     try {
       const r = await fetch(`/api/sessions/${id}`, { method: 'DELETE' })
       if (!r.ok) throw new Error(`HTTP ${r.status}`)
-      // Server re-derives memory atomically in the DELETE request.
       await Promise.all([loadScores(), loadFocus(), loadFrameworks(), loadPatterns(), loadSessions(), loadBriefing()])
     } catch (e) {
       setError(String(e))
@@ -470,13 +470,52 @@ export default function App() {
 
         <section className="grid gap-4 lg:grid-cols-2 lg:h-[600px]">
           <ScoutReport patterns={patterns} />
-          <Journal sessions={sessions} onDelete={deleteSession} deleting={deleting} />
+          <Journal sessions={sessions} onDelete={setPendingDelete} deleting={deleting} />
         </section>
 
         <footer className="pt-2 pb-6 text-center">
           <span className="eyebrow">{t('Rally · session 1 gives generic tips · session 8 knows your game')}</span>
         </footer>
       </div>
+
+      {pendingDelete && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center"
+          style={{ background: 'rgba(0,0,0,0.25)' }}
+          onClick={() => setPendingDelete(null)}
+        >
+          <div
+            className="mx-4 rounded-2xl p-6 max-w-sm w-full"
+            style={{ background: 'var(--card)', boxShadow: '0 16px 48px rgba(0,0,0,0.15)' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <p className="heading" style={{ fontSize: 17, lineHeight: 1.35 }}>
+              {t('Delete this session?')}
+            </p>
+            <p className="caption mt-2 leading-relaxed" style={{ color: 'var(--faint)' }}>
+              {t('Scores will be recalculated. Pattern and concept states may be preserved because state transitions are path-dependent and will self-heal in future sessions.')}
+            </p>
+            <div className="flex gap-2.5 mt-5 justify-end">
+              <button
+                onClick={() => setPendingDelete(null)}
+                disabled={deleting}
+                className="rounded-lg px-4 py-2 text-[13px] font-semibold disabled:opacity-40"
+                style={{ border: '1px solid var(--line)', color: 'var(--ink)' }}
+              >
+                {t('Cancel')}
+              </button>
+              <button
+                onClick={() => deleteSession(pendingDelete)}
+                disabled={deleting}
+                className="rounded-lg px-4 py-2 text-[13px] font-semibold text-white disabled:opacity-40"
+                style={{ background: '#c44' }}
+              >
+                {deleting ? t('Deleting…') : t('Delete')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </main>
   )
 }
