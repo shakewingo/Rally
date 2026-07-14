@@ -69,8 +69,8 @@ export function getTourSteps(lang: Lang): TourStep[] {
       content: (
         <p>
           {zh
-            ? '每记录一条 session，Rally 的「快记忆」系统就会立即提取 observation（观察点）——你日志中具体的事实、想法和行动。点击任意 session 查看它的 observations。'
-            : "Every session you log feeds Rally's fast memory, which immediately extracts Observations — the concrete facts, thoughts, and actions in your log. Click any session to see its observations."}
+            ? '每记录一条 session，Rally 的快速记忆系统就会提取 observation（观察点）——你日志中具体的事实、想法和行动'
+            : 'Every session you log feeds the fast memory system, which extracts Observations — the concrete facts, thoughts, and actions in your log. Click any session to see its observations.'}
         </p>
       ),
     },
@@ -84,7 +84,7 @@ export function getTourSteps(lang: Lang): TourStep[] {
           <li>{zh ? '状态：active（活跃）、resolving（消退中）、resolved（已解决）。' : 'Status: active, resolving, resolved. New finds are active; they fade when they stop appearing.'}</li>
           <li>{zh ? 'Score：综合出现频率、最近性与重要性，越高越显著。' : 'Score: blends frequency, recency, and severity — higher means more prominent.'}</li>
           <li>{zh ? 'Seen X times：这个 pattern 在日志中出现了多少次。' : 'Seen X times: how often this pattern showed up in your logs.'}</li>
-          <li>{zh ? 'Concept：Rally 的「慢记忆」系统在积累几轮后，会把相关的活跃 pattern 聚成一个 concept——这是快记忆之外更高层的归纳。' : "Concept: Rally's slow memory kicks in after several rounds, clustering related active patterns into a higher-level concept — the reflective counterpart to the fast memory above."}</li>
+          <li>{zh ? 'Concept：Rally 的慢速记忆系统在积累几轮后，会把相关的活跃 pattern 聚成一个 concept——这是快速记忆之外更高层的归纳。' : "Concept: Rally's slow memory system kicks in after several rounds, clustering related active patterns into a higher-level concept — the reflective counterpart to the fast memory above."}</li>
         </ul>
       ),
     },
@@ -95,8 +95,8 @@ export function getTourSteps(lang: Lang): TourStep[] {
       content: (
         <p>
           {zh
-            ? '左侧「击球评分」是六个维度的分数，用 EWMA（指数加权移动平均）计算，越近的日志权重越高。右侧「框架健康度」展示每个 concept 框架的状态，分数由框架下的 patterns 综合得出。'
-            : 'On the left, Stroke Scores rate six dimensions via EWMA (recent logs weigh more). On the right, Framework Health shows each concept framework\'s state, scored from the patterns beneath it.'}
+            ? '左侧「击球评分」是六个维度的分数，用 EWMA（指数加权移动平均）计算，越近的日志权重越高。右侧「框架健康度」展示每个部分的状态，分数由框架下的 concepts 综合得出。'
+            : 'On the left, Stroke Scores rate six dimensions via EWMA (recent logs weigh more). On the right, Framework Health shows each part\'s state, scored from the concepts beneath it.'}
         </p>
       ),
     },
@@ -107,8 +107,8 @@ export function getTourSteps(lang: Lang): TourStep[] {
       content: (
         <p>
           {zh
-            ? 'Briefing 是记忆系统的最终输出。它综合当前最活跃的 patterns、维度分数和关注点，用自然语言总结你的状态。可随时刷新生成新的 briefing。'
-            : 'The Briefing is the memory system\'s final output — a natural-language summary of your most active patterns, scores, and focus. Refresh it any time.'}
+            ? 'Briefing 是记忆系统的最终输出。它综合当前最值得关注的维度和concepts,及最活跃的patterns, 用自然语言总结你的状态。可随时刷新生成新的 briefing。'
+            : 'The Briefing is the memory system\'s final output — a natural-language summary of your most worth-noting dimensions, concepts and most active patterns. Refresh it any time.'}
         </p>
       ),
     },
