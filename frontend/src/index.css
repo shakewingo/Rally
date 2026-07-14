@@ -204,3 +204,17 @@ body {
   padding: 10px 16px;
   text-align: center;
 }
+
+/* ── Floating action buttons (feedback / tour) ─────────────────────── */
+.floating-btn {
+  position: fixed;
+  z-index: 50;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border-radius: 9999px;
+  box-shadow: 0 4px 14px -4px rgba(60, 50, 35, 0.25);
+  cursor: pointer;
+  text-decoration: none;
+}

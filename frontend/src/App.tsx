@@ -3,6 +3,7 @@ import type { FormEvent } from 'react'
 import type { Briefing, Focus, Framework, Lang, Pattern, Scores, Session } from './types'
 import { DIFF_ORDER, dimLabel, frameworkLabel, tagLabel } from './types'
 import Dashboard from './components/Dashboard'
+import FloatingFeedback from './components/FloatingFeedback'
 import ScoutReport from './components/ScoutReport'
 import Journal from './components/Journal'
 import { useTranslate } from './useTranslate'
@@ -569,6 +570,7 @@ export default function App() {
           </div>
         </div>
       )}
+      <FloatingFeedback />
     </main>
   )
 }

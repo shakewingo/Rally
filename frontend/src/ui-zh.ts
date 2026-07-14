@@ -8,6 +8,7 @@
 
 export const UI_ZH: Record<string, string> = {
   // Header / footer
+  Feedback: '反馈',
   'Your tennis game, remembered.': '你的网球，被记住。',
   'memory-first coach': '记忆优先的教练',
   'Rally · session 1 gives generic tips · session 8 knows your game':
