@@ -42,9 +42,21 @@ def validate_code(conn: sqlite3.Connection, code: str) -> bool:
     return cur.rowcount > 0
 
 
+# Paths reachable without a valid beta cookie: health checks, the invite endpoint
+# itself, and any non-/api path (the SPA shell + static assets, so the gate screen loads).
+_EXEMPT_PREFIXES = ("/api/health", "/api/invite/validate")
+
+
 def require_beta(request: Request) -> None:
-    """FastAPI dependency: 403 if the gate is on and the beta cookie is missing/invalid."""
+    """FastAPI dependency: 403 if the gate is on and the beta cookie is missing/invalid.
+
+    Exempt: the invite endpoint, health checks, and every non-/api path (so the
+    frontend shell can load and show the gate screen). No-op when the gate is off.
+    """
     if not config.BETA_GATE_ENABLED:
+        return
+    path = request.url.path
+    if not path.startswith("/api/") or path.startswith(_EXEMPT_PREFIXES):
         return
     if not verify_token(request.cookies.get(COOKIE_NAME)):
         raise HTTPException(status_code=403, detail="Beta access required")

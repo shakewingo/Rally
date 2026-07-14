@@ -8,13 +8,14 @@ import logging
 import sqlite3
 from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI, File, HTTPException, UploadFile
-from fastapi.responses import FileResponse
+from fastapi import Depends, FastAPI, File, HTTPException, Request, Response, UploadFile
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, field_validator, model_validator
 
-from . import config, db, ingest, qwen, translate
+from . import beta, config, db, ingest, qwen, translate
 from .agent import MemoryAgent
+from .budget import budget
 
 logger = logging.getLogger("rally")
 
@@ -31,7 +32,15 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(title="Rally", lifespan=lifespan)
+app = FastAPI(title="Rally", lifespan=lifespan, dependencies=[Depends(beta.require_beta)])
+
+
+@app.exception_handler(qwen.BudgetExceededError)
+async def _budget_exceeded_handler(request: Request, exc: qwen.BudgetExceededError):
+    return JSONResponse(
+        status_code=429,
+        content={"detail": "Daily token budget reached. Please try again tomorrow."},
+    )
 
 
 def get_agent(conn: sqlite3.Connection = Depends(db.get_db)) -> MemoryAgent:
@@ -70,6 +79,31 @@ def health_mt():
     except Exception as exc:
         logger.exception("MT health check failed")
         return {"status": "error", "error": f"{type(exc).__name__}: {exc}"}
+
+
+class InviteIn(BaseModel):
+    code: str
+
+
+@app.post("/api/invite/validate")
+def validate_invite(body: InviteIn, response: Response, conn: sqlite3.Connection = Depends(db.get_db)):
+    """Validate an invite code; on success set a signed beta cookie."""
+    if not beta.validate_code(conn, body.code.strip()):
+        raise HTTPException(status_code=403, detail="Invalid or exhausted invite code")
+    response.set_cookie(
+        key=beta.COOKIE_NAME,
+        value=beta.sign_token(body.code.strip()),
+        httponly=True,
+        samesite="lax",
+        max_age=60 * 60 * 24 * 30,  # 30 days
+    )
+    return {"ok": True}
+
+
+@app.get("/api/admin/usage")
+def admin_usage():
+    """Beta monitoring: today's token spend against the daily budget."""
+    return budget.snapshot()
 
 
 @app.get("/api/hello-qwen")
