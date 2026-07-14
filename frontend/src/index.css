@@ -232,3 +232,23 @@ body {
     radial-gradient(1200px 600px at 100% -10%, #faf6ee 0%, transparent 60%),
     var(--paper);
 }
+
+/* ── Product tour ──────────────────────────────────────────────────── */
+.tour-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: rgba(20, 16, 10, 0.45);
+}
+.tour-highlight {
+  position: fixed;
+  z-index: 91;
+  border-radius: 12px;
+  box-shadow: 0 0 0 3px var(--blue), 0 0 0 9999px rgba(20, 16, 10, 0.45);
+  pointer-events: none;
+  transition: all 0.25s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+.tour-card {
+  z-index: 92;
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.2);
+}

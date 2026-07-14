@@ -115,4 +115,9 @@ export const UI_ZH: Record<string, string> = {
   Checking: '验证中…',
   'Checking…': '验证中…',
   Enter: '进入',
+
+  // Tour
+  Back: '上一步',
+  Next: '下一步',
+  Done: '完成',
 }

@@ -4,6 +4,8 @@ import type { Briefing, Focus, Framework, Lang, Pattern, Scores, Session } from 
 import { DIFF_ORDER, dimLabel, frameworkLabel, tagLabel } from './types'
 import Dashboard from './components/Dashboard'
 import FloatingFeedback from './components/FloatingFeedback'
+import TourOverlay from './components/TourOverlay'
+import FloatingTourButton from './components/FloatingTourButton'
 import InviteGate from './components/InviteGate'
 import ScoutReport from './components/ScoutReport'
 import Journal from './components/Journal'
@@ -125,6 +127,7 @@ export default function App() {
     { id: number; played_at: string | null; created_at: string }[] | null
   >(null)
   const [locked, setLocked] = useState(false)
+  const [tourOpen, setTourOpen] = useState(false)
 
   const loadScores = () => fetch('/api/scores').then((r) => r.json()).then(setScores).catch(() => {})
   const loadFocus = () => fetch('/api/focus').then((r) => r.json()).then(setFocus).catch(() => {})
@@ -593,6 +596,8 @@ export default function App() {
         </div>
       )}
       <FloatingFeedback />
+      <FloatingTourButton onClick={() => setTourOpen(true)} />
+      {tourOpen && <TourOverlay onClose={() => setTourOpen(false)} />}
     </main>
   )
 }
