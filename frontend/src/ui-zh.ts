@@ -112,7 +112,6 @@ export const UI_ZH: Record<string, string> = {
   'Rally is in private beta. Enter your invite code to continue.': 'Rally 目前处于内测阶段。请输入邀请码以继续。',
   'That code is not valid or has been used up.': '邀请码无效或已被使用。',
   'Something went wrong. Please try again.': '出了点问题，请重试。',
-  Checking: '验证中…',
   'Checking…': '验证中…',
   Enter: '进入',
 

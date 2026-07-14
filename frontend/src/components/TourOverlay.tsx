@@ -65,7 +65,11 @@ export default function TourOverlay({ onClose }: { onClose: () => void }) {
     : { position: 'fixed', top: '50%', left: '50%', transform: 'translate(-50%, -50%)', width: 360 }
 
   return (
-    <div className="tour-backdrop" onClick={finish}>
+    <div
+      className="tour-backdrop"
+      style={{ background: rect ? 'transparent' : 'rgba(20, 16, 10, 0.45)' }}
+      onClick={finish}
+    >
       {rect && (
         <div
           className="tour-highlight"

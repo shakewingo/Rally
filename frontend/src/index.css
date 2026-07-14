@@ -238,7 +238,6 @@ body {
   position: fixed;
   inset: 0;
   z-index: 90;
-  background: rgba(20, 16, 10, 0.45);
 }
 .tour-highlight {
   position: fixed;
