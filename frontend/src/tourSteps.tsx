@@ -84,7 +84,7 @@ export function getTourSteps(lang: Lang): TourStep[] {
           <li>{zh ? '状态：active（活跃）、resolving（消退中）、resolved（已解决）。' : 'Status: active, resolving, resolved. New finds are active; they fade when they stop appearing.'}</li>
           <li>{zh ? 'Score：综合出现频率、最近性与重要性，越高越显著。' : 'Score: blends frequency, recency, and severity — higher means more prominent.'}</li>
           <li>{zh ? 'Seen X times：这个 pattern 在日志中出现了多少次。' : 'Seen X times: how often this pattern showed up in your logs.'}</li>
-          <li>{zh ? 'Concept：Rally 的慢速记忆系统在积累几轮后，会把相关的活跃 pattern 聚成一个 concept——这是快速记忆之外更高层的归纳。' : "Concept: Rally's slow memory system kicks in after several rounds, clustering related active patterns into a higher-level concept — the reflective counterpart to the fast memory above."}</li>
+          <li>{zh ? 'Concept：Rally 的慢速记忆系统在积累几轮后，会把相关的活跃 pattern 聚成一个更高层的concept。' : "Concept: Rally's slow memory system kicks in after several rounds, clustering related active patterns into a higher-level concept."}</li>
         </ul>
       ),
     },
