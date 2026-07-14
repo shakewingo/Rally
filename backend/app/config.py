@@ -68,5 +68,10 @@ CONCEPT_CADENCE_N = 5        # run the slow loop every N sessions ...
 CONCEPT_UNCLUSTERED_MIN = 3  # ... OR when this many active patterns are still unclustered
 CONCEPT_NEW_MIN_MEMBERS = 1  # min patterns to spawn a new concept (v1: no merge/split)
 
+# --- Beta access control (beta launch §2.1) ---
+BETA_GATE_ENABLED = os.getenv("BETA_GATE_ENABLED", "").lower() in ("1", "true", "yes")
+INVITE_TOKEN_SECRET = os.getenv("INVITE_TOKEN_SECRET", "dev-insecure-secret-change-me")
+FEEDBACK_URL = os.getenv("FEEDBACK_URL", "")  # Tally/Forms/问卷星 link; empty hides the button
+
 # --- Briefing  ---
 BRIEFING_TOP_PATTERNS = 8   # top active patterns (by severity) fed to the briefing

@@ -151,3 +151,13 @@ INSERT OR IGNORE INTO meta (key, value) VALUES ('concept_cursor', '0');
 -- Seed the six fixed dimensions so the dashboard renders from day one.
 INSERT OR IGNORE INTO dimension_scores (dimension) VALUES
     ('forehand'), ('backhand'), ('slice'), ('volley'), ('serve'), ('competition');
+
+-- ============ Beta access control (invite codes) ============
+-- Pre-generated codes, inserted manually. No admin UI. A signed cookie
+-- (see app/beta.py) carries proof-of-entry after a successful validation.
+CREATE TABLE IF NOT EXISTS invite_codes (
+    code       TEXT PRIMARY KEY,               -- e.g. 'RALLY-BETA-A1B2C3D4'
+    max_uses   INTEGER NOT NULL DEFAULT 1,
+    used       INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
