@@ -22,22 +22,48 @@ export default function TourOverlay({ onClose }: { onClose: () => void }) {
     onClose()
   }
 
-  // Measure the target after each step change (and on resize/scroll).
+  // On each step: scroll the target into view, then place the highlight ONCE the
+  // scroll has settled. Measuring on every scroll event during the smooth scroll
+  // makes the box chase the moving target (the "jump then settle" glitch); instead
+  // we poll the target's position with rAF until it stops moving, set the rect a
+  // single time, and only then attach resize/scroll listeners for later adjustments.
   useLayoutEffect(() => {
-    function measure() {
-      if (!step.target) { setRect(null); return }
-      const el = document.querySelector(step.target)
-      if (!el) { setRect(null); return }
+    if (!step.target) { setRect(null); return }
+    const el = document.querySelector(step.target)
+    if (!el) { setRect(null); return }
+
+    let cancelled = false
+    const place = () => {
+      if (cancelled) return
       const r = el.getBoundingClientRect()
       setRect({ top: r.top, left: r.left, width: r.width, height: r.height })
-      el.scrollIntoView({ behavior: 'smooth', block: 'center' })
     }
-    measure()
-    window.addEventListener('resize', measure)
-    window.addEventListener('scroll', measure, true)
+
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+
+    let raf = 0
+    let lastTop = Number.NaN
+    let stableFrames = 0
+    const settle = () => {
+      if (cancelled) return
+      const top = el.getBoundingClientRect().top
+      stableFrames = Math.abs(top - lastTop) < 0.5 ? stableFrames + 1 : 0
+      lastTop = top
+      if (stableFrames >= 3) {           // position held steady ~3 frames → scroll done
+        place()                          // set the rect once; CSS eases the box into place
+        window.addEventListener('resize', place)
+        window.addEventListener('scroll', place, true)
+        return
+      }
+      raf = requestAnimationFrame(settle)
+    }
+    raf = requestAnimationFrame(settle)
+
     return () => {
-      window.removeEventListener('resize', measure)
-      window.removeEventListener('scroll', measure, true)
+      cancelled = true
+      cancelAnimationFrame(raf)
+      window.removeEventListener('resize', place)
+      window.removeEventListener('scroll', place, true)
     }
   }, [i, step.target])
 

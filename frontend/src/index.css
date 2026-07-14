@@ -252,4 +252,8 @@ body {
 .tour-card {
   z-index: 92;
   box-shadow: 0 16px 48px rgba(0, 0, 0, 0.2);
+  /* Glide to the next step's position with the same easing as the highlight,
+     so the card and its highlight move together instead of snapping. */
+  transition: top 0.25s cubic-bezier(0.2, 0.7, 0.2, 1),
+              left 0.25s cubic-bezier(0.2, 0.7, 0.2, 1);
 }
