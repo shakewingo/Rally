@@ -218,3 +218,17 @@ body {
   cursor: pointer;
   text-decoration: none;
 }
+
+/* ── Invite gate (beta) ────────────────────────────────────────────── */
+.invite-gate {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  background:
+    radial-gradient(1200px 600px at 100% -10%, #faf6ee 0%, transparent 60%),
+    var(--paper);
+}

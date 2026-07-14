@@ -4,6 +4,7 @@ import type { Briefing, Focus, Framework, Lang, Pattern, Scores, Session } from 
 import { DIFF_ORDER, dimLabel, frameworkLabel, tagLabel } from './types'
 import Dashboard from './components/Dashboard'
 import FloatingFeedback from './components/FloatingFeedback'
+import InviteGate from './components/InviteGate'
 import ScoutReport from './components/ScoutReport'
 import Journal from './components/Journal'
 import { useTranslate } from './useTranslate'
@@ -123,6 +124,7 @@ export default function App() {
   const [dupPrompt, setDupPrompt] = useState<
     { id: number; played_at: string | null; created_at: string }[] | null
   >(null)
+  const [locked, setLocked] = useState(false)
 
   const loadScores = () => fetch('/api/scores').then((r) => r.json()).then(setScores).catch(() => {})
   const loadFocus = () => fetch('/api/focus').then((r) => r.json()).then(setFocus).catch(() => {})
@@ -130,14 +132,24 @@ export default function App() {
   const loadPatterns = () => fetch('/api/patterns?include_faded=1').then((r) => r.json()).then(setPatterns).catch(() => {})
   const loadSessions = () => fetch('/api/sessions').then((r) => r.json()).then(setSessions).catch(() => {})
   const loadBriefing = () => fetch('/api/briefing').then((r) => r.json()).then(setBriefing).catch(() => {})
+  const loadAll = () => {
+    loadScores(); loadFocus(); loadFrameworks(); loadPatterns(); loadSessions(); loadBriefing()
+  }
 
   useEffect(() => {
-    loadScores()
-    loadFocus()
-    loadFrameworks()
-    loadPatterns()
-    loadSessions()
-    loadBriefing()
+    // Probe a protected endpoint; a 403 means the beta gate is on and we're not unlocked.
+    fetch('/api/scores').then((r) => {
+      if (r.status === 403) {
+        setLocked(true)
+        return
+      }
+      loadScores()
+      loadFocus()
+      loadFrameworks()
+      loadPatterns()
+      loadSessions()
+      loadBriefing()
+    }).catch(() => {})
   }, [])
 
   async function logSession(force: boolean) {
@@ -307,6 +319,8 @@ export default function App() {
       setDeleting(false)
     }
   }
+
+  if (locked) return <InviteGate onUnlock={() => { setLocked(false); loadAll() }} />
 
   return (
     <main className="min-h-screen px-5 py-10">
