@@ -117,6 +117,7 @@ export default function App() {
   const [banner, setBanner] = useState<string | null>(null)
   const [briefingBusy, setBriefingBusy] = useState(false)
   const [deleting, setDeleting] = useState(false)
+  const [retrying, setRetrying] = useState(false)
   const [pendingDelete, setPendingDelete] = useState<number | null>(null)
   const [dupPrompt, setDupPrompt] = useState<
     { id: number; played_at: string | null; created_at: string }[] | null
@@ -171,6 +172,21 @@ export default function App() {
     }
   }
 
+  async function pollSession(id: number, timeoutMs = 120_000): Promise<Session | null> {
+    const deadline = Date.now() + timeoutMs
+    while (Date.now() < deadline) {
+      const r = await fetch('/api/sessions')
+      if (!r.ok) break
+      const sessions: Session[] = await r.json()
+      const s = sessions.find((s) => s.id === id)
+      if (!s) return null
+      if (s.status === 'ingested') return s
+      if (s.status === 'failed') return s
+      await new Promise((resolve) => setTimeout(resolve, 3000))
+    }
+    return null
+  }
+
   async function logClip() {
     let videoUrl = clipUrl.trim()
     if (clipFile) {
@@ -196,15 +212,29 @@ export default function App() {
       const body = await resp.json().catch(() => ({}))
       throw new Error(typeof body.detail === 'string' ? body.detail : (body.detail?.message ?? `HTTP ${resp.status}`))
     }
+    const created: Session = await resp.json()
     setClipUrl('')
     setClipFile(null)
     setPlayedAt('')
     setClipError(null)
-    const cons = await fetch('/api/consolidate', { method: 'POST' })
-    if (cons.ok) setBanner(formatDiff((await cons.json()).diff, lang))
-    const brief = await fetch('/api/briefing', { method: 'POST' })
-    if (brief.ok) setBriefing(await brief.json())
-    await Promise.all([loadScores(), loadFocus(), loadFrameworks(), loadPatterns(), loadSessions()])
+    // Refresh sessions immediately so the user sees the pending entry.
+    await loadSessions()
+    // Wait for extraction to finish (polling every 3s).
+    const final = await pollSession(created.id)
+    if (final && final.status === 'ingested') {
+      const cons = await fetch('/api/consolidate', { method: 'POST' })
+      if (cons.ok) setBanner(formatDiff((await cons.json()).diff, lang))
+      const brief = await fetch('/api/briefing', { method: 'POST' })
+      if (brief.ok) setBriefing(await brief.json())
+      await Promise.all([loadScores(), loadFocus(), loadFrameworks(), loadPatterns(), loadSessions()])
+    } else {
+      await loadSessions()
+      if (final?.status === 'failed') {
+        setBanner(lang === 'zh' ? '视频分析失败 — 点击 ↻ 重试' : 'Analysis failed — click ↻ retry')
+      } else {
+        setBanner(lang === 'zh' ? '视频分析超时 — 稍后刷新页面' : 'Analysis timed out — refresh the page')
+      }
+    }
   }
 
   async function runClip() {
@@ -236,6 +266,29 @@ export default function App() {
       /* ignore */
     } finally {
       setBriefingBusy(false)
+    }
+  }
+
+  async function retrySession(id: number) {
+    setRetrying(true)
+    setError(null)
+    try {
+      const r = await fetch(`/api/sessions/${id}/retry`, { method: 'POST' })
+      if (!r.ok) {
+        const body = await r.json().catch(() => ({}))
+        throw new Error(body.detail ?? `HTTP ${r.status}`)
+      }
+      await loadSessions()
+      // Re-consolidate so the newly extracted observations pick up patterns.
+      const cons = await fetch('/api/consolidate', { method: 'POST' })
+      if (cons.ok) setBanner(formatDiff((await cons.json()).diff, lang))
+      const brief = await fetch('/api/briefing', { method: 'POST' })
+      if (brief.ok) setBriefing(await brief.json())
+      await Promise.all([loadScores(), loadFocus(), loadFrameworks(), loadPatterns()])
+    } catch (e) {
+      setError(String(e))
+    } finally {
+      setRetrying(false)
     }
   }
 
@@ -470,7 +523,7 @@ export default function App() {
 
         <section className="grid gap-4 lg:grid-cols-2 lg:h-[600px]">
           <ScoutReport patterns={patterns} />
-          <Journal sessions={sessions} onDelete={setPendingDelete} deleting={deleting} />
+          <Journal sessions={sessions} onDelete={setPendingDelete} onRetry={retrySession} deleting={deleting} retrying={retrying} />
         </section>
 
         <footer className="pt-2 pb-6 text-center">

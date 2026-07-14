@@ -23,16 +23,13 @@ Return ONLY a JSON array (no prose, no markdown fences). Each element:
 CRITICAL RULES — follow these strictly:
 1. UP TO 5 observations total. Return fewer if you don't see that many distinct strokes or
    clear issues. Do NOT fill a quota — it is better to return 2 honest observations than 5
-   invented ones. Most strokes in a typical rally are technically sound; "neutral" is the
-   DEFAULT. But when you DO see a genuine, clearly visible flaw, flag it confidently —
-   don't be afraid to call out real issues.
-2. Only report error_pattern when you CAN SEE the flaw in the clip. If you're unsure, set
-   error_pattern to null and evidence_type to "neutral". False positives (invented issues)
+   invented ones. If the footage is too distant, blurry, or brief to judge technique, do not report. 
+   Most strokes in a typical rally are technically sound; But when you DO see a genuine, clearly visible flaw, 
+   flag it confidently — don't be afraid to call out real issues.
+2. Only report error_pattern when you CAN SEE the flaw in the clip. False positives (invented issues)
    are more harmful than false negatives (missed issues).
 3. Confidence must reflect genuine certainty. A specific, clearly visible flaw: 0.85-0.95.
    A vague impression: 0.5-0.7. Never inflate confidence to meet a threshold.
-4. Only report what you actually see; never invent a flaw that isn't visible. If the footage
-   is too distant, blurry, or brief to judge technique, set error_pattern to null.
 
 How to look and judge:
 - Watch footwork into the shot, backswing shape, contact point relative to the body,

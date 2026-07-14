@@ -116,7 +116,7 @@ export const DIM_ORDER = ['forehand', 'backhand', 'slice', 'volley', 'serve', 'c
 
 // UI language for the bilingual toggle. Fixed enum labels below resolve through
 // a static Chinese dictionary (instant, deterministic tennis terminology); free
-// AI prose is translated separately via the useTranslate() Google path.
+// AI prose is translated separately via the useTranslate() Qwen-MT path.
 export type Lang = 'en' | 'zh'
 
 const DIM_LABEL: Record<string, string> = {

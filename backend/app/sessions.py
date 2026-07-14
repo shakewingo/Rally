@@ -4,14 +4,22 @@
 append-only truth (PLAN.md §4.1): ingestion failure never loses the note — the row
 stays with status='failed' and zero observations, ready for a later retry (nanobot
 raw-fallback). Semantic patterns/scores are derived elsewhere and never mutate this tier.
+
+Video extraction (VL model call) is dispatched to a background daemon thread so the
+HTTP request returns immediately with status='pending'. The thread creates its own
+SQLite connection, runs extraction, and commits the result.
 """
 
 import datetime as dt
 import json
+import logging
 import sqlite3
+import threading
 
-from . import ingest
+from . import config, ingest
 from .models import Observation
+
+logger = logging.getLogger(__name__)
 
 
 def _normalize(text: str) -> str:
@@ -37,18 +45,47 @@ class EpisodicStore:
         return session_id
 
     def log_video_session(self, video_url: str, played_at: str | None) -> int:
-        """Store a clip reference, extract via Qwen-VL, store observations; returns id.
+        """Store a clip reference, dispatch extraction to background; returns id.
 
-        raw_note is '' (schema NOT NULL, a clip has no note); media_ref holds the
-        public URL, kept even when extraction fails (raw-fallback).
+        The session is created with status='pending' and the HTTP response returns
+        immediately. A daemon thread runs the VL model call with its own SQLite
+        connection, then updates status to 'ingested' or 'failed'.
         """
         cur = self.conn.execute(
             "INSERT INTO sessions (played_at, source, raw_note, media_ref) VALUES (?, 'video', '', ?)",
             (played_at, video_url),
         )
         session_id = cur.lastrowid
-        self._finalize(session_id, lambda: ingest.extract_video(video_url))
+        db_path = str(config.DB_PATH)
+        threading.Thread(
+            target=self._extract_in_background,
+            args=(session_id, video_url, db_path),
+            daemon=True,
+        ).start()
         return session_id
+
+    @staticmethod
+    def _extract_in_background(session_id: int, video_url: str, db_path: str) -> None:
+        """Run video extraction in a background thread with its own connection."""
+        conn = sqlite3.connect(db_path)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys = ON")
+        try:
+            store = EpisodicStore(conn)
+            store._finalize(session_id, lambda: ingest.extract_video(video_url))
+            conn.commit()
+        except Exception:
+            logger.exception("Background extraction crashed for session %d", session_id)
+            try:
+                conn.execute(
+                    "UPDATE sessions SET status='failed', error=? WHERE id=?",
+                    ("Background extraction crashed.", session_id),
+                )
+                conn.commit()
+            except Exception:
+                pass
+        finally:
+            conn.close()
 
     def log_session_manual(
         self, *, source: str, observations: list[Observation], model: str,
@@ -122,6 +159,30 @@ class EpisodicStore:
         ]
 
     # ── journal reads ───────────────────────────────────────────────────────────
+    def retry_session(self, session_id: int) -> dict:
+        """Re-run extraction on a failed session; returns the hydrated session.
+
+        Only video sessions in 'failed' status are retryable. Text sessions and
+        already-ingested sessions raise ValueError.
+        """
+        row = self.conn.execute(
+            "SELECT source, status FROM sessions WHERE id=?", (session_id,)
+        ).fetchone()
+        if row is None:
+            raise ValueError(f"Session {session_id} not found.")
+        if row["source"] != "video":
+            raise ValueError("Only video sessions can be retried.")
+        if row["status"] != "failed":
+            raise ValueError(f"Session is {row['status']}, not failed — nothing to retry.")
+
+        media_ref = self.conn.execute(
+            "SELECT media_ref FROM sessions WHERE id=?", (session_id,)
+        ).fetchone()["media_ref"]
+
+        # Clear the old error so a fresh failure doesn't accumulate stale text.
+        self.conn.execute("UPDATE sessions SET error=NULL WHERE id=?", (session_id,))
+        self._finalize(session_id, lambda: ingest.extract_video(media_ref))
+        return self.get_session(session_id)
     def get_session(self, session_id: int) -> dict | None:
         row = self.conn.execute("SELECT * FROM sessions WHERE id=?", (session_id,)).fetchone()
         if row is None:

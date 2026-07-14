@@ -19,11 +19,12 @@ QWEN_API_KEY = os.getenv("QWENCLOUD_API_KEY")  # validated lazily in qwen.py so 
 QWEN_BASE_URL = _env("QWEN_BASE_URL", "https://dashscope-intl.aliyuncs.com/compatible-mode/v1")
 QWEN_CHAT_MODEL = _env("QWEN_CHAT_MODEL", "qwen3.7-plus")
 QWEN_EMBEDDING_MODEL = _env("QWEN_EMBEDDING_MODEL", "text-embedding-v3")
+QWEN_MT_MODEL = _env("QWEN_MT_MODEL", "qwen-mt-plus")  # purpose-built translation model
 
 # --- Video ingestion  ---
 QWEN_VL_MODEL = _env("QWEN_VL_MODEL", "qwen3-vl-235b-a22b-instruct")  # best cost-effective choice
 QWEN_VL_JUDGE_MODEL = _env("QWEN_VL_JUDGE_MODEL", "qwen3.5-omni-plus")  # judge: reliable multimodal evaluator
-QWEN_VL_FPS = float(_env("QWEN_VL_FPS", "2.0"))         # frames sampled/sec → drives token cost
+QWEN_VL_FPS = float(_env("QWEN_VL_FPS", "30.0"))         # frames sampled/sec → drives token cost
 
 # Video constraints — hard = reject; soft = demo guardrail (VL API enforces the rest).
 VIDEO_ALLOWED_EXTS = (".mp4", ".mov", ".m4v", ".webm")  # common containers Qwen-VL accepts
@@ -39,11 +40,7 @@ OSS_ENDPOINT = os.getenv("OSS_ENDPOINT")
 OSS_BUCKET = os.getenv("OSS_BUCKET")
 OSS_ACCESS_KEY_ID = os.getenv("OSS_ACCESS_KEY_ID")
 OSS_ACCESS_KEY_SECRET = os.getenv("OSS_ACCESS_KEY_SECRET")
-
-# --- Alibaba Cloud Machine Translation (reuses OSS credentials by default) ---
-ALIMT_ACCESS_KEY_ID = os.getenv("ALIMT_ACCESS_KEY_ID", OSS_ACCESS_KEY_ID)
-ALIMT_ACCESS_KEY_SECRET = os.getenv("ALIMT_ACCESS_KEY_SECRET", OSS_ACCESS_KEY_SECRET)
-ALIMT_REGION = os.getenv("ALIMT_REGION", "cn-hangzhou")
+OSS_UPLOAD_TIMEOUT = int(_env("OSS_UPLOAD_TIMEOUT", "180"))  # per-request seconds; large clips over a slow link exceed oss2's 60s default
 
 DB_PATH = Path(_env("RALLY_DB_PATH", str(Path(__file__).resolve().parent.parent / "rally.db")))
 

@@ -2,7 +2,7 @@
 // eyebrows). These strings never change, so they're translated once, by hand,
 // and seeded into the translation cache — the toggle switches them instantly
 // with no network round-trip. Free-form AI prose (briefing/statements/
-// observations) is NOT here; it goes through the Google translation path.
+// observations) is NOT here; it goes through the Qwen-MT translation path.
 //
 // Keys must match the exact English passed to t() at the call site.
 
@@ -92,6 +92,10 @@ export const UI_ZH: Record<string, string> = {
   outcome: '结果',
   error: '错误',
   'no memory change': '无记忆变化',
+  'no error pattern detected': '未发现 error pattern',
+  '↻ retry': '↻ 重试',
+  'Retry analysis': '重试分析',
+  'analyzing…': '分析中…',
 
   // Delete
   'Delete session': '删除记录',

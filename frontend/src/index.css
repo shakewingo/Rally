@@ -180,6 +180,16 @@ body {
   fill: var(--muted);
 }
 
+/* ── Observation sections ──────────────────────────────────────────── */
+
+.obs-section {
+  padding: 2px 0 2px 8px;
+  border-left: 2px solid;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
 /* ── Diff banner toast ─────────────────────────────────────────────── */
 
 .diff-banner {
