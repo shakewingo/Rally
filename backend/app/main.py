@@ -8,13 +8,14 @@ import logging
 import sqlite3
 from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI, File, HTTPException, UploadFile
-from fastapi.responses import FileResponse
+from fastapi import Depends, FastAPI, File, HTTPException, Request, Response, UploadFile
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, field_validator, model_validator
 
-from . import config, db, ingest, qwen
+from . import beta, config, db, ingest, qwen, translate
 from .agent import MemoryAgent
+from .budget import budget
 
 logger = logging.getLogger("rally")
 
@@ -31,7 +32,15 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(title="Rally", lifespan=lifespan)
+app = FastAPI(title="Rally", lifespan=lifespan, dependencies=[Depends(beta.require_beta)])
+
+
+@app.exception_handler(qwen.BudgetExceededError)
+async def _budget_exceeded_handler(request: Request, exc: qwen.BudgetExceededError):
+    return JSONResponse(
+        status_code=429,
+        content={"detail": "Daily token budget reached. Please try again tomorrow."},
+    )
 
 
 def get_agent(conn: sqlite3.Connection = Depends(db.get_db)) -> MemoryAgent:
@@ -54,48 +63,47 @@ def health(conn: sqlite3.Connection = Depends(db.get_db)):
         "credentials": {
             "oss_id_set": bool(config.OSS_ACCESS_KEY_ID),
             "oss_secret_set": bool(config.OSS_ACCESS_KEY_SECRET),
-            "alimt_id_set": bool(config.ALIMT_ACCESS_KEY_ID),
-            "alimt_secret_set": bool(config.ALIMT_ACCESS_KEY_SECRET),
-            "mt_configured": bool(config.ALIMT_ACCESS_KEY_ID and config.ALIMT_ACCESS_KEY_SECRET),
+            "mt_configured": bool(config.QWEN_API_KEY),
         },
     }
 
 
 @app.get("/api/health/mt")
 def health_mt():
-    """Quick diagnostic: test the Alibaba MT SDK with a one-word ping."""
-    import json
-
-    if not config.ALIMT_ACCESS_KEY_ID or not config.ALIMT_ACCESS_KEY_SECRET:
+    """Quick diagnostic: test Qwen-MT with a one-word ping."""
+    if not config.QWEN_API_KEY:
         return {"status": "no_credentials"}
-
-    from aliyunsdkcore.client import AcsClient
-    from aliyunsdkalimt.request.v20181012 import TranslateGeneralRequest
-
-    client = AcsClient(
-        config.ALIMT_ACCESS_KEY_ID,
-        config.ALIMT_ACCESS_KEY_SECRET,
-        config.ALIMT_REGION,
-    )
     try:
-        req = TranslateGeneralRequest.TranslateGeneralRequest()
-        req.set_SourceLanguage("en")
-        req.set_TargetLanguage("zh")
-        req.set_SourceText("hello")
-        req.set_FormatType("text")
-        req.set_Scene("general")
-        req.set_method("POST")
-        resp = client.do_action_with_exception(req)
-        data = json.loads(resp)
-        return {
-            "status": "ok",
-            "code": data.get("Code"),
-            "translated": data.get("Data", {}).get("Translated"),
-            "detected_language": data.get("Data", {}).get("DetectedLanguage"),
-        }
+        translated = qwen.mt_translate("hello", terms=translate.TENNIS_GLOSSARY)
+        return {"status": "ok", "model": config.QWEN_MT_MODEL, "translated": translated}
     except Exception as exc:
         logger.exception("MT health check failed")
         return {"status": "error", "error": f"{type(exc).__name__}: {exc}"}
+
+
+class InviteIn(BaseModel):
+    code: str
+
+
+@app.post("/api/invite/validate")
+def validate_invite(body: InviteIn, response: Response, conn: sqlite3.Connection = Depends(db.get_db)):
+    """Validate an invite code; on success set a signed beta cookie."""
+    if not beta.validate_code(conn, body.code.strip()):
+        raise HTTPException(status_code=403, detail="Invalid or exhausted invite code")
+    response.set_cookie(
+        key=beta.COOKIE_NAME,
+        value=beta.sign_token(body.code.strip()),
+        httponly=True,
+        samesite="lax",
+        max_age=60 * 60 * 24 * 30,  # 30 days
+    )
+    return {"ok": True}
+
+
+@app.get("/api/admin/usage")
+def admin_usage():
+    """Beta monitoring: today's token spend against the daily budget."""
+    return budget.snapshot()
 
 
 @app.get("/api/hello-qwen")
@@ -186,6 +194,15 @@ def delete_session(session_id: int, agent: MemoryAgent = Depends(get_agent)):
     return agent.delete_session(session_id)
 
 
+@app.post("/api/sessions/{session_id}/retry")
+def retry_session(session_id: int, agent: MemoryAgent = Depends(get_agent)):
+    """Re-run extraction on a failed video session; returns the updated session."""
+    try:
+        return agent.episodes.retry_session(session_id)
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+
+
 @app.post("/api/consolidate")
 def consolidate_endpoint(agent: MemoryAgent = Depends(get_agent)):
     """Consolidate sessions past the cursor into patterns + scores; returns the diff."""
@@ -250,92 +267,9 @@ class TranslateIn(BaseModel):
 
 
 @app.post("/api/translate")
-def translate(body: TranslateIn):
-    """Proxy to Alibaba Cloud Machine Translation. Uses ThreadPoolExecutor for speed."""
-    import json
-    from concurrent.futures import ThreadPoolExecutor, as_completed
-
-    from aliyunsdkcore.client import AcsClient
-    from aliyunsdkalimt.request.v20181012 import TranslateGeneralRequest
-
-    texts = body.texts
-    if not texts:
-        return {"translations": []}
-
-    if not config.ALIMT_ACCESS_KEY_ID or not config.ALIMT_ACCESS_KEY_SECRET:
-        print("RALLY-MT: no credentials — ALIMT_ACCESS_KEY_ID or OSS_ACCESS_KEY_ID missing", flush=True)
-        return {"translations": texts}
-
-    # One client per request (reused across chunks and retries).
-    client = AcsClient(
-        config.ALIMT_ACCESS_KEY_ID,
-        config.ALIMT_ACCESS_KEY_SECRET,
-        config.ALIMT_REGION,
-    )
-
-    sep = "\n\n---\n\n"
-
-    def _call(text: str, retries: int = 2) -> str:
-        for attempt in range(retries + 1):
-            try:
-                req = TranslateGeneralRequest.TranslateGeneralRequest()
-                req.set_SourceLanguage("auto")
-                req.set_TargetLanguage("zh")
-                req.set_SourceText(text)
-                req.set_FormatType("text")
-                req.set_Scene("general")
-                req.set_method("POST")
-                resp = client.do_action_with_exception(req)
-                data = json.loads(resp)
-                translated = data.get("Data", {}).get("Translated", "")
-                return translated if translated else text
-            except Exception:
-                logger.exception(
-                    "Alibaba MT call failed (attempt %s/%s, text len=%s)",
-                    attempt + 1, retries + 1, len(text),
-                )
-                if attempt == retries:
-                    return text
-        return text
-
-    # Split into chunks of ~4000 chars
-    chunks: list[tuple[list[str], list[int]]] = []
-    current_chunk: list[str] = []
-    current_indices: list[int] = []
-    current_len = 0
-
-    for i, text in enumerate(texts):
-        if current_len + len(text) > 4000 and current_chunk:
-            chunks.append((current_chunk, current_indices))
-            current_chunk = []
-            current_indices = []
-            current_len = 0
-        current_chunk.append(text)
-        current_indices.append(i)
-        current_len += len(text)
-    if current_chunk:
-        chunks.append((current_chunk, current_indices))
-
-    results: dict[int, str] = {}
-
-    def _do_chunk(chunk: list[str], indices: list[int]) -> None:
-        joined = sep.join(chunk)
-        translated = _call(joined)
-        parts = [p.strip() for p in translated.split(sep)]
-        if len(parts) == len(chunk):
-            for i, part in zip(indices, parts):
-                results[i] = part
-        else:
-            for i, text in zip(indices, chunk):
-                results[i] = _call(text)
-
-    # Use at most 3 concurrent workers to avoid rate limiting
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        futures = [pool.submit(_do_chunk, c, idx) for c, idx in chunks]
-        for future in as_completed(futures):
-            future.result()  # exceptions already handled in _call
-
-    return {"translations": [results.get(i, text) for i, text in enumerate(texts)]}
+def translate_endpoint(body: TranslateIn):
+    """Proxy to Qwen-MT: translate free-form AI prose to Chinese with the tennis glossary."""
+    return {"translations": translate.translate_texts(body.texts)}
 
 
 # ---- Static frontend (production) -------------------------------------------------

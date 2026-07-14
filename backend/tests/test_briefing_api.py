@@ -9,7 +9,8 @@ from app import qwen
 
 def _fake_obs(prompt, *, system=None, model=None, thinking=False):
     return json.dumps([{"stroke": "backhand", "outcome": "slice long",
-                        "error_pattern": "slice floats long", "confidence": 0.8, "source_ref": "x"}])
+                        "error_pattern": "slice floats long", "confidence": 0.8, "source_ref": "x",
+                        "evidence_type": "issue"}])
 
 
 def _fake_ops(prompt, *, system=None, model=None, thinking=False):

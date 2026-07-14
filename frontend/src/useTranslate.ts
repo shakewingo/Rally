@@ -9,11 +9,12 @@ import { UI_ZH } from './ui-zh'
 // single-batch request) and persisted it, which then permanently shadowed real
 // translations. Bumping the version discards any such poisoned cache.
 
-const CACHE_KEY = 'rally-zh-v2'
+const CACHE_KEY = 'rally-zh-v3'
 
 const cache = new Map<string, string>()
 try {
   localStorage.removeItem('rally-zh') // drop the legacy (possibly poisoned) cache
+  localStorage.removeItem('rally-zh-v2') // drop Alibaba-MT translations; re-fetch via Qwen-MT
   const stored = JSON.parse(localStorage.getItem(CACHE_KEY) || '{}')
   for (const [k, v] of Object.entries(stored)) {
     cache.set(k, v as string)

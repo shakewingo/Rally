@@ -471,10 +471,14 @@ class Consolidator:
             return {"run_id": None, "cursor_start": cursor_start, "cursor_end": cursor_end,
                     "status": "ok", "diff": self._zero()}
 
-        observations = self._load_observations(session_ids)
+        # Only valenced observations reach the proposer. Neutral carries no signal about a
+        # weakness, so it must not seed a new pattern
+        observations = [o for o in self._load_observations(session_ids)
+                        if o["evidence_type"] != Evidence.NEUTRAL]
         patterns = self._load_patterns()
         status, diff, run_id = self._reflect(
-            lambda: self.propose_ops(observations, patterns),
+            (lambda: self.propose_ops(observations, patterns)) if observations
+            else (lambda: {"matches": [], "new_patterns": [], "session_ratings": {}}),
             lambda ops: self.apply_ops(ops, session_ids),
             lambda d, st, err: self._log_run("consolidation_runs", d, st, err,
                                              cursor_start=cursor_start, cursor_end=cursor_end),

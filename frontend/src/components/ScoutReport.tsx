@@ -65,7 +65,7 @@ export default function ScoutReport({ patterns }: { patterns: Pattern[] }) {
   const meta = `${active.length} ${t('active')} · ${resolved.length} ${t('resolved')} · ${faded.length} ${t('faded')}`
 
   return (
-    <div className="card p-6 rise flex flex-col lg:h-full lg:min-h-0" style={{ animationDelay: '240ms' }}>
+    <div data-tour="scout-report" className="card p-6 rise flex flex-col lg:h-full lg:min-h-0" style={{ animationDelay: '240ms' }}>
       <div className="flex items-start justify-between gap-3 shrink-0">
         <div>
           <h2 className="heading">{t('Scouting Report')}</h2>

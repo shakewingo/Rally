@@ -397,52 +397,17 @@ English-canonical (traceable); the Chinese view is a derived layer. Plan:
     `FRAMEWORK_LABEL_ZH`, `BAND_LABEL_ZH`, tag `labelZh` in `types.ts` (label fns took a `lang`
     param, threaded through every call site) + a curated `ui-zh.ts` for all headings/buttons/
     captions, seeded into the translation cache so the chrome flips instantly.
-  - **(a) Google Translate proxy — free-form AI prose.** `POST /api/translate` (urllib +
-    ThreadPoolExecutor, chunked ~4000 chars) translates briefing text, pattern statements,
-    observations, concept labels; results cached in localStorage.
+  - **(a) Alibaba Cloud Machine Translation SDK — free-form AI prose.** `POST /api/translate`
+    (`aliyun-python-sdk-alimt`, `AcsClient` + `TranslateGeneralRequest`, auto→zh, chunked ~4000
+    chars via `ThreadPoolExecutor` max 3 workers) translates briefing text, pattern statements,
+    observations, concept labels; results cached in localStorage. Credentials default to OSS
+    key/secret (`ALIMT_ACCESS_KEY_ID` / `ALIMT_ACCESS_KEY_SECRET`), region `cn-hangzhou`.
   - **Never translated:** `raw_note` (user's verbatim words) and the "Rally" brand; source strings
     already containing Han are skipped (no zh→zh round-trip).
 - ✅ **Issue 1 — toggle froze the UI in English for 7–22 s.** All ~176 on-screen strings went in
-  one giant batch; the free Google endpoint rate-limited/serialized it. **Fix:** `flush()` splits
-  pending into parallel 24-string chunks and commits each on arrival → progressive, non-blocking.
-- ✅ **Issue 2 — fixed labels never translated (443 DOM nodes stuck English):** dimensions,
-  frameworks, bands, tags, `focus:`/`stroke:`, concept labels rendered via bare label fns.
-  **Fix:** the static-dictionary layer above (label fns now `lang`-aware; concept labels + prose
-  routed through `t()`).
-- ✅ **Issue 3 — `raw_note` was being translated** (spec violation + batch bloat; 67/176 strings
-  were already-Chinese notes). **Fix:** dropped `t(raw_note)`; `t()` early-returns any Han text.
-- ✅ **Issue 4 — cache poisoning (the "briefing/Scout patterns won't translate even after waiting"
-  bug).** The pre-fix giant batch mangled the backend's `---` separator split, so `translations[i]
-  || t` cached the **original English** and persisted it; later builds read that stale value and
-  never re-fetched, so long prose stayed English permanently. **Fix:** versioned the cache key
-  (`rally-zh` → `rally-zh-v2`, legacy key removed on load) and stopped caching identity/empty
-  results (only store a translation that is non-empty and differs from the source, so failures
-  retry instead of poisoning).
-- ✅ **Verification** — drove the real page via Chrome DevTools Protocol (load EN → toggle →
-  measure): ~500 Chinese DOM nodes by 0.3 s (static layer), converging to only **"Rally"** left in
-  English; EN↔中 round-trips restore cleanly; a reproduced poisoned cache is discarded and the
-  briefing/patterns render Chinese. `tsc --noEmit` clean.
-
-**Thu Jul 9 – Fri Jul 10 — Bilingual UI (EN / 中):**
-A manual header toggle switches the whole UI between English and Chinese. Content stays
-English-canonical (traceable); the Chinese view is a derived layer. Plan:
-`docs/superpowers/plans/2026-07-09-bilingual-ai-content.md`.
-
-- ✅ **Method — two translation layers behind one `t()`/`lang` seam.** `LangProvider`
-  (`LangContext`, persists `rally-lang` in localStorage) + a `useTranslate()` hook that returns a
-  `t(text)` fn subscribed via `useSyncExternalStore`.
-  - **(b) Static dictionary — fixed enums & UI chrome, instant, no network.** `DIM_LABEL_ZH`,
-    `FRAMEWORK_LABEL_ZH`, `BAND_LABEL_ZH`, tag `labelZh` in `types.ts` (label fns took a `lang`
-    param, threaded through every call site) + a curated `ui-zh.ts` for all headings/buttons/
-    captions, seeded into the translation cache so the chrome flips instantly.
-  - **(a) Google Translate proxy — free-form AI prose.** `POST /api/translate` (urllib +
-    ThreadPoolExecutor, chunked ~4000 chars) translates briefing text, pattern statements,
-    observations, concept labels; results cached in localStorage.
-  - **Never translated:** `raw_note` (user's verbatim words) and the "Rally" brand; source strings
-    already containing Han are skipped (no zh→zh round-trip).
-- ✅ **Issue 1 — toggle froze the UI in English for 7–22 s.** All ~176 on-screen strings went in
-  one giant batch; the free Google endpoint rate-limited/serialized it. **Fix:** `flush()` splits
-  pending into parallel 24-string chunks and commits each on arrival → progressive, non-blocking.
+  one giant batch; the Alibaba MT endpoint rate-limited the single-batch request. **Fix:** `flush()`
+  splits pending into parallel 24-string chunks and commits each on arrival → progressive,
+  non-blocking.
 - ✅ **Issue 2 — fixed labels never translated (443 DOM nodes stuck English):** dimensions,
   frameworks, bands, tags, `focus:`/`stroke:`, concept labels rendered via bare label fns.
   **Fix:** the static-dictionary layer above (label fns now `lang`-aware; concept labels + prose
@@ -482,6 +447,40 @@ English-canonical (traceable); the Chinese view is a derived layer. Plan:
 - ✅ **UI.** Custom confirmation modal (replaced `window.confirm`) with a clear hint: "Scores will
   be recalculated. Pattern and concept states are preserved because state transitions are
   path-dependent and will self-heal in future sessions."
+
+**Mon Jul 14 — Beta launch prep (font, access control, monitoring, product tour):**
+Planned + executed via a spec → plan → task-by-task build (docs in `docs/superpowers/`).
+- ✅ **Global font scaling.** UI type bumped ~15% for readability. First tried `font-size` on
+  `body`, then a root `zoom` — both wrong (rem resolves against `<html>`; `zoom` double-counted
+  the tour overlay's `getBoundingClientRect`, misaligning highlights). Final: scale the five
+  fixed-`px` typography classes (+ mono chrome) by 1.15 to the spec's target sizes — text-only,
+  no layout geometry touched.
+- ✅ **Beta access control (invite codes).** New `invite_codes` table + `beta.py`: stdlib-HMAC
+  signed cookie (no new dependency), atomic single-`UPDATE` code consumption, and an app-level
+  `require_beta` FastAPI dependency that exact-matches its `/api` exemptions (only `/api/health`
+  + `/api/invite/validate` + the SPA are open) so token-spending endpoints like `/api/health/mt`
+  stay gated. **Feature-flagged off by default** (`BETA_GATE_ENABLED`) — dev and the full test
+  suite are unaffected unless the flag is set. Frontend `InviteGate` screen detects a 403 on the
+  initial data probe and unlocks on a valid code.
+- ✅ **Daily token budget.** In-memory `TokenBudget` (calendar-day rollover) wired into the one
+  LLM seam (`qwen.chat`/`vl_chat`) — an exhausted budget raises `BudgetExceededError` → HTTP 429;
+  `GET /api/admin/usage` reports `{used, budget, date}`. Translation (`mt_translate`) is
+  deliberately unmetered so an exhausted budget never breaks the zh UI toggle.
+- ✅ **Feedback link.** Floating button, shown only when `VITE_FEEDBACK_URL` is set at build time.
+- ✅ **Product tour.** Dependency-free 6-step guided overlay (`?` launch button, backdrop +
+  highlight + tooltip, keyboard nav, `localStorage` "seen" flag). Steps narrate the 3-tier memory
+  model and each UI section, and name Rally's **fast** (per-session extraction) vs **slow**
+  (periodic concept clustering) memory across the Journal and Scouting Report steps. Positioning
+  waits for the scroll to settle (rAF stability poll) then glides into place, so the card no
+  longer chases the target.
+- ✅ **Latent bug fixed en route.** `log_video_session` dispatched extraction to a background
+  thread without committing the session row first — the thread's own connection couldn't see the
+  uncommitted row (FK failure; status stranded at `pending`), masked in prod only by ~30 s VL
+  latency. Committing before dispatch fixed it; the three stale video tests were updated to the
+  async contract. **Full backend suite now 185 passed, 0 failed** (was 3 failing).
+- ✅ **Maintainability.** Kept `app/` flat (a folder per concern would over-nest a 12-module app)
+  and documented core vs. peripheral module roles in `app/__init__.py`, keeping the memory-agent
+  core easy to find without moving files into the core's import path.
 
 
 ## 7. Deliverables checklist (Devpost official rules, verified Jul 3)
@@ -613,5 +612,12 @@ TODO:
 ~~3. Hint about about status def~~\
 ~~4. Delete obs - what needs to be deleted and the impact of anything related to score~~\
 ~~5. Deploy in product~~\
-6. Add hint for some definitons in UI\
-7. video clips observation and consolidation improvement
+~~6. Add hint for some definitons in UI; font size;~~ video log styling\
+7. Improve video clips observation quality、
+   - problem: omni-plus too aggresive, qwen3-vl-235b too conservative, qwen3-vl-plus quality is the worst. omni-plus still shows inaccuracy (基本的正反手还会弄错，比如demo_2的6-8 sec) and unstable even w tempature=0.1\
+   - "neutral" type becomes new patten is not what we want
+8. Improve translation quality\
+9. Beta version publish prep\
+  - UI enhance, e.g. video observation
+  - product tour & feedback collection
+  - beta user invitation code & cost monitoring

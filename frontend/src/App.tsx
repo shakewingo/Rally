@@ -3,6 +3,10 @@ import type { FormEvent } from 'react'
 import type { Briefing, Focus, Framework, Lang, Pattern, Scores, Session } from './types'
 import { DIFF_ORDER, dimLabel, frameworkLabel, tagLabel } from './types'
 import Dashboard from './components/Dashboard'
+import FloatingFeedback from './components/FloatingFeedback'
+import TourOverlay from './components/TourOverlay'
+import FloatingTourButton from './components/FloatingTourButton'
+import InviteGate from './components/InviteGate'
 import ScoutReport from './components/ScoutReport'
 import Journal from './components/Journal'
 import { useTranslate } from './useTranslate'
@@ -117,10 +121,13 @@ export default function App() {
   const [banner, setBanner] = useState<string | null>(null)
   const [briefingBusy, setBriefingBusy] = useState(false)
   const [deleting, setDeleting] = useState(false)
+  const [retrying, setRetrying] = useState(false)
   const [pendingDelete, setPendingDelete] = useState<number | null>(null)
   const [dupPrompt, setDupPrompt] = useState<
     { id: number; played_at: string | null; created_at: string }[] | null
   >(null)
+  const [locked, setLocked] = useState(false)
+  const [tourOpen, setTourOpen] = useState(false)
 
   const loadScores = () => fetch('/api/scores').then((r) => r.json()).then(setScores).catch(() => {})
   const loadFocus = () => fetch('/api/focus').then((r) => r.json()).then(setFocus).catch(() => {})
@@ -128,14 +135,24 @@ export default function App() {
   const loadPatterns = () => fetch('/api/patterns?include_faded=1').then((r) => r.json()).then(setPatterns).catch(() => {})
   const loadSessions = () => fetch('/api/sessions').then((r) => r.json()).then(setSessions).catch(() => {})
   const loadBriefing = () => fetch('/api/briefing').then((r) => r.json()).then(setBriefing).catch(() => {})
+  const loadAll = () => {
+    loadScores(); loadFocus(); loadFrameworks(); loadPatterns(); loadSessions(); loadBriefing()
+  }
 
   useEffect(() => {
-    loadScores()
-    loadFocus()
-    loadFrameworks()
-    loadPatterns()
-    loadSessions()
-    loadBriefing()
+    // Probe a protected endpoint; a 403 means the beta gate is on and we're not unlocked.
+    fetch('/api/scores').then((r) => {
+      if (r.status === 403) {
+        setLocked(true)
+        return
+      }
+      loadScores()
+      loadFocus()
+      loadFrameworks()
+      loadPatterns()
+      loadSessions()
+      loadBriefing()
+    }).catch(() => {})
   }, [])
 
   async function logSession(force: boolean) {
@@ -171,6 +188,21 @@ export default function App() {
     }
   }
 
+  async function pollSession(id: number, timeoutMs = 120_000): Promise<Session | null> {
+    const deadline = Date.now() + timeoutMs
+    while (Date.now() < deadline) {
+      const r = await fetch('/api/sessions')
+      if (!r.ok) break
+      const sessions: Session[] = await r.json()
+      const s = sessions.find((s) => s.id === id)
+      if (!s) return null
+      if (s.status === 'ingested') return s
+      if (s.status === 'failed') return s
+      await new Promise((resolve) => setTimeout(resolve, 3000))
+    }
+    return null
+  }
+
   async function logClip() {
     let videoUrl = clipUrl.trim()
     if (clipFile) {
@@ -196,15 +228,29 @@ export default function App() {
       const body = await resp.json().catch(() => ({}))
       throw new Error(typeof body.detail === 'string' ? body.detail : (body.detail?.message ?? `HTTP ${resp.status}`))
     }
+    const created: Session = await resp.json()
     setClipUrl('')
     setClipFile(null)
     setPlayedAt('')
     setClipError(null)
-    const cons = await fetch('/api/consolidate', { method: 'POST' })
-    if (cons.ok) setBanner(formatDiff((await cons.json()).diff, lang))
-    const brief = await fetch('/api/briefing', { method: 'POST' })
-    if (brief.ok) setBriefing(await brief.json())
-    await Promise.all([loadScores(), loadFocus(), loadFrameworks(), loadPatterns(), loadSessions()])
+    // Refresh sessions immediately so the user sees the pending entry.
+    await loadSessions()
+    // Wait for extraction to finish (polling every 3s).
+    const final = await pollSession(created.id)
+    if (final && final.status === 'ingested') {
+      const cons = await fetch('/api/consolidate', { method: 'POST' })
+      if (cons.ok) setBanner(formatDiff((await cons.json()).diff, lang))
+      const brief = await fetch('/api/briefing', { method: 'POST' })
+      if (brief.ok) setBriefing(await brief.json())
+      await Promise.all([loadScores(), loadFocus(), loadFrameworks(), loadPatterns(), loadSessions()])
+    } else {
+      await loadSessions()
+      if (final?.status === 'failed') {
+        setBanner(lang === 'zh' ? '视频分析失败 — 点击 ↻ 重试' : 'Analysis failed — click ↻ retry')
+      } else {
+        setBanner(lang === 'zh' ? '视频分析超时 — 稍后刷新页面' : 'Analysis timed out — refresh the page')
+      }
+    }
   }
 
   async function runClip() {
@@ -239,6 +285,29 @@ export default function App() {
     }
   }
 
+  async function retrySession(id: number) {
+    setRetrying(true)
+    setError(null)
+    try {
+      const r = await fetch(`/api/sessions/${id}/retry`, { method: 'POST' })
+      if (!r.ok) {
+        const body = await r.json().catch(() => ({}))
+        throw new Error(body.detail ?? `HTTP ${r.status}`)
+      }
+      await loadSessions()
+      // Re-consolidate so the newly extracted observations pick up patterns.
+      const cons = await fetch('/api/consolidate', { method: 'POST' })
+      if (cons.ok) setBanner(formatDiff((await cons.json()).diff, lang))
+      const brief = await fetch('/api/briefing', { method: 'POST' })
+      if (brief.ok) setBriefing(await brief.json())
+      await Promise.all([loadScores(), loadFocus(), loadFrameworks(), loadPatterns()])
+    } catch (e) {
+      setError(String(e))
+    } finally {
+      setRetrying(false)
+    }
+  }
+
   async function deleteSession(id: number) {
     setPendingDelete(null)
     setDeleting(true)
@@ -253,6 +322,8 @@ export default function App() {
       setDeleting(false)
     }
   }
+
+  if (locked) return <InviteGate onUnlock={() => { setLocked(false); loadAll() }} />
 
   return (
     <main className="min-h-screen px-5 py-10">
@@ -279,7 +350,11 @@ export default function App() {
           </div>
         </header>
 
-        {scores && <Dashboard scores={scores} focus={focus} frameworks={frameworks} />}
+        {scores && (
+          <div data-tour="dashboard">
+            <Dashboard scores={scores} focus={focus} frameworks={frameworks} />
+          </div>
+        )}
 
         {/* Diff banner — the memory-loop money-shot, promoted to a full-width toast */}
         {banner && (
@@ -289,9 +364,11 @@ export default function App() {
         )}
 
         {briefing ? (
-          <BriefingCard briefing={briefing} onRefresh={genBriefing} busy={briefingBusy} />
+          <div data-tour="briefing">
+            <BriefingCard briefing={briefing} onRefresh={genBriefing} busy={briefingBusy} />
+          </div>
         ) : (
-          <section className="card p-6 rise" style={{ animationDelay: '180ms' }}>
+          <section className="card p-6 rise" data-tour="briefing" style={{ animationDelay: '180ms' }}>
             <div className="eyebrow" style={{ color: 'var(--green)' }}>{t('Before your next session')}</div>
             <h2 className="heading mt-1">{t('Briefing')}</h2>
             <p className="caption mt-1">
@@ -309,7 +386,7 @@ export default function App() {
         )}
 
         {/* Log a session */}
-        <section className="card p-6 rise" style={{ animationDelay: '260ms' }}>
+        <section className="card p-6 rise" data-tour="log" style={{ animationDelay: '260ms' }}>
           <h2 className="heading">{t('Log a Session')}</h2>
           <p className="caption mt-0.5">
             {t('Jot down what you worked on. Rally reads between the lines.')}
@@ -470,7 +547,7 @@ export default function App() {
 
         <section className="grid gap-4 lg:grid-cols-2 lg:h-[600px]">
           <ScoutReport patterns={patterns} />
-          <Journal sessions={sessions} onDelete={setPendingDelete} deleting={deleting} />
+          <Journal sessions={sessions} onDelete={setPendingDelete} onRetry={retrySession} deleting={deleting} retrying={retrying} />
         </section>
 
         <footer className="pt-2 pb-6 text-center">
@@ -516,6 +593,9 @@ export default function App() {
           </div>
         </div>
       )}
+      <FloatingFeedback />
+      <FloatingTourButton onClick={() => setTourOpen(true)} />
+      {tourOpen && <TourOverlay onClose={() => setTourOpen(false)} />}
     </main>
   )
 }

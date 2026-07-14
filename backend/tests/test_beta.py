@@ -1,0 +1,91 @@
+"""Beta invite gate: token sign/verify, code validation, the require_beta dependency."""
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app import beta, config, db, main
+
+
+@pytest.fixture
+def conn(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "t.db")
+    db.init_db()
+    c = db.connect()
+    yield c
+    c.close()
+
+
+def _add_code(conn, code="RALLY-BETA-TEST", max_uses=2, used=0):
+    conn.execute(
+        "INSERT INTO invite_codes (code, max_uses, used) VALUES (?, ?, ?)",
+        (code, max_uses, used),
+    )
+
+
+def test_sign_then_verify_roundtrips(monkeypatch):
+    monkeypatch.setattr(config, "INVITE_TOKEN_SECRET", "s3cr3t")
+    token = beta.sign_token("RALLY-BETA-TEST")
+    assert beta.verify_token(token) is True
+
+
+def test_verify_rejects_tampered_token(monkeypatch):
+    monkeypatch.setattr(config, "INVITE_TOKEN_SECRET", "s3cr3t")
+    token = beta.sign_token("RALLY-BETA-TEST")
+    assert beta.verify_token(token + "x") is False
+    assert beta.verify_token("garbage") is False
+    assert beta.verify_token(None) is False
+
+
+def test_validate_code_consumes_a_use(conn):
+    _add_code(conn, "C", max_uses=1, used=0)
+    assert beta.validate_code(conn, "C") is True
+    assert beta.validate_code(conn, "C") is False   # now exhausted
+    assert conn.execute("SELECT used FROM invite_codes WHERE code='C'").fetchone()["used"] == 1
+
+
+def test_validate_code_unknown_is_false(conn):
+    assert beta.validate_code(conn, "NOPE") is False
+
+
+@pytest.fixture
+def gated_client(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "test.db")
+    monkeypatch.setattr(config, "BETA_GATE_ENABLED", True)
+    monkeypatch.setattr(config, "INVITE_TOKEN_SECRET", "s3cr3t")
+    with TestClient(main.app) as c:
+        c.app.state  # touch to ensure lifespan ran (db init)
+        conn = db.connect()
+        conn.execute("INSERT INTO invite_codes (code, max_uses, used) VALUES ('GOOD', 1, 0)")
+        conn.commit()
+        conn.close()
+        yield c
+
+
+def test_gated_endpoint_403_without_cookie(gated_client):
+    assert gated_client.get("/api/patterns").status_code == 403
+
+
+def test_health_is_never_gated(gated_client):
+    assert gated_client.get("/api/health").status_code == 200
+
+
+def test_health_mt_is_gated(gated_client):
+    assert gated_client.get("/api/health/mt").status_code == 403
+
+
+def test_validate_bad_code_403(gated_client):
+    assert gated_client.post("/api/invite/validate", json={"code": "NOPE"}).status_code == 403
+
+
+def test_validate_good_code_sets_cookie_and_unlocks(gated_client):
+    r = gated_client.post("/api/invite/validate", json={"code": "GOOD"})
+    assert r.status_code == 200 and r.json() == {"ok": True}
+    # TestClient persists the Set-Cookie; the next request should pass the gate.
+    assert gated_client.get("/api/patterns").status_code == 200
+
+
+def test_admin_usage_shape(gated_client):
+    # unlock first
+    gated_client.post("/api/invite/validate", json={"code": "GOOD"})
+    body = gated_client.get("/api/admin/usage").json()
+    assert set(body) == {"used", "budget", "date"}

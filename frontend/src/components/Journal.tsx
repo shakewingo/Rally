@@ -31,20 +31,44 @@ function DiffTags({ c }: { c: Consolidation }) {
 function ObservationLine({ o }: { o: Observation }) {
   const t = useTranslate()
   const { lang } = useLang()
-  const clauses = [
-    o.situation && `${t('situation')}: ${t(o.situation)}`,
-    o.outcome && `${t('outcome')}: ${t(o.outcome)}`,
-    o.error_pattern && `${t('error')}: ${t(o.error_pattern)}`,
-  ].filter(Boolean)
   return (
-    <li className="caption leading-snug" style={{ color: '#5c554b' }}>
-      {o.source_ref && (
-        <span className="chip" style={{ color: 'var(--faint)', fontWeight: 500, marginRight: 6 }}>
-          {o.source_ref}
+    <li>
+      <div className="flex items-center gap-2 mb-1.5">
+        {o.source_ref && (
+          <span className="chip" style={{ color: 'var(--faint)', fontWeight: 500 }}>
+            {o.source_ref}
+          </span>
+        )}
+        <span className="caption font-medium" style={{ color: 'var(--ink)' }}>
+          {dimLabel(o.stroke, lang)}
         </span>
-      )}
-      <span className="font-medium">{dimLabel(o.stroke, lang)}</span>
-      {clauses.length > 0 && <span> — {clauses.join('; ')}</span>}
+      </div>
+      <div className="ml-1 space-y-1">
+        {o.situation && (
+          <div className="obs-section" style={{ borderLeftColor: 'var(--blue)' }}>
+            <span className="chip" style={{ color: 'var(--blue)', flexShrink: 0 }}>{t('situation')}</span>
+            <span className="caption" style={{ color: '#5c554b' }}>{t(o.situation)}</span>
+          </div>
+        )}
+        {o.outcome && (
+          <div className="obs-section" style={{ borderLeftColor: 'var(--amber)' }}>
+            <span className="chip" style={{ color: 'var(--amber)', flexShrink: 0 }}>{t('outcome')}</span>
+            <span className="caption" style={{ color: '#5c554b' }}>{t(o.outcome)}</span>
+          </div>
+        )}
+        {o.error_pattern ? (
+          <div className="obs-section" style={{ borderLeftColor: 'var(--clay)' }}>
+            <span className="chip" style={{ color: 'var(--clay)', flexShrink: 0 }}>{t('error')}</span>
+            <span className="caption" style={{ color: '#5c554b' }}>{t(o.error_pattern)}</span>
+          </div>
+        ) : (
+          <div className="obs-section" style={{ borderLeftColor: 'var(--green)' }}>
+            <span className="caption" style={{ color: 'var(--faint)' }}>
+              {t('no error pattern detected')}
+            </span>
+          </div>
+        )}
+      </div>
     </li>
   )
 }
@@ -55,7 +79,7 @@ function Observations({ items }: { items: Observation[] }) {
   return (
     <div className="mt-2">
       <p className="eyebrow mb-1">{t('what Rally noticed')}</p>
-      <ul className="space-y-1">
+      <ul className="space-y-3">
         {items.map((o) => (
           <ObservationLine key={o.id} o={o} />
         ))}
@@ -64,26 +88,68 @@ function Observations({ items }: { items: Observation[] }) {
   )
 }
 
-function JournalEntry({ s, onDelete, deleting }: { s: Session; onDelete: (id: number) => void; deleting: boolean }) {
+function JournalEntry({ s, onDelete, onRetry, deleting, retrying }: {
+  s: Session
+  onDelete: (id: number) => void
+  onRetry?: (id: number) => void
+  deleting: boolean
+  retrying: boolean
+}) {
   const t = useTranslate()
   return (
     <li className="relative pl-5">
       <span
         className="absolute left-0 top-[6px] w-[7px] h-[7px] rounded-full"
-        style={{ background: 'var(--green)', boxShadow: '0 0 0 3px var(--card)' }}
+        style={{ background: s.status === 'failed' ? 'var(--amber)' : 'var(--green)', boxShadow: '0 0 0 3px var(--card)' }}
       />
       <div className="flex items-center justify-between gap-2">
         <time className="chip" style={{ color: 'var(--faint)', fontWeight: 500 }}>
           {s.played_at ?? s.created_at.slice(0, 10)}
         </time>
         <div className="flex items-center gap-2">
-          {s.status === 'failed' && (
+          {s.status === 'pending' && (
             <span
               className="chip"
-              style={{ color: '#9a8757', background: '#f4efe2', padding: '2px 7px', borderRadius: 5 }}
+              style={{ color: 'var(--blue)', background: '#eaeff8', padding: '2px 7px', borderRadius: 5 }}
             >
-              {t('saved · analysis pending')}
+              {t('analyzing…')}
             </span>
+          )}
+          {s.status === 'failed' && (
+            <>
+              <span
+                className="chip"
+                style={{ color: '#9a8757', background: '#f4efe2', padding: '2px 7px', borderRadius: 5 }}
+                title={s.error ?? undefined}
+              >
+                {t('saved · analysis pending')}
+              </span>
+              {onRetry && (
+                <button
+                  onClick={() => onRetry(s.id)}
+                  disabled={retrying}
+                  className="chip disabled:opacity-40"
+                  style={{
+                    color: 'var(--blue)',
+                    fontWeight: 500,
+                    cursor: 'pointer',
+                    border: '1px solid var(--line)',
+                    borderRadius: 6,
+                    padding: '1px 7px',
+                    fontSize: 13,
+                    lineHeight: 1.4,
+                  }}
+                  title={t('Retry analysis')}
+                >
+                  {t('↻ retry')}
+                </button>
+              )}
+            </>
+          )}
+          {s.status === 'failed' && s.error && (
+            <p className="micro mt-1" style={{ color: 'var(--clay)', maxWidth: 320, lineHeight: 1.5 }}>
+              {s.error}
+            </p>
           )}
           <button
             onClick={() => onDelete(s.id)}
@@ -124,14 +190,16 @@ function JournalEntry({ s, onDelete, deleting }: { s: Session; onDelete: (id: nu
   )
 }
 
-export default function Journal({ sessions, onDelete, deleting }: {
+export default function Journal({ sessions, onDelete, onRetry, deleting, retrying }: {
   sessions: Session[]
   onDelete: (id: number) => void
+  onRetry?: (id: number) => void
   deleting: boolean
+  retrying: boolean
 }) {
   const t = useTranslate()
   return (
-    <div className="card p-6 rise flex flex-col lg:h-full lg:min-h-0" style={{ animationDelay: '320ms' }}>
+    <div data-tour="journal" className="card p-6 rise flex flex-col lg:h-full lg:min-h-0" style={{ animationDelay: '320ms' }}>
       <div className="flex items-baseline justify-between gap-3 shrink-0">
         <div>
           <h2 className="heading">{t('Journal')}</h2>
@@ -152,7 +220,7 @@ export default function Journal({ sessions, onDelete, deleting }: {
         ) : (
           <ul className="space-y-5" style={{ borderLeft: '1px solid var(--line)', marginLeft: '3px' }}>
             {sessions.map((s) => (
-              <JournalEntry key={s.id} s={s} onDelete={onDelete} deleting={deleting} />
+              <JournalEntry key={s.id} s={s} onDelete={onDelete} onRetry={onRetry} deleting={deleting} retrying={retrying} />
             ))}
           </ul>
         )}

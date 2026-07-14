@@ -1,10 +1,27 @@
 """API tests for the video session path. qwen.vl_chat + ingest._head faked; DB real."""
 
 import json
+import time
 
 import pytest
 
 from app import ingest, qwen
+
+
+def _await_ingest(client, session_id, timeout=5.0):
+    """Poll /api/sessions until `session_id` leaves 'pending'; returns the session row.
+
+    Video extraction runs in a background daemon thread (the POST returns immediately
+    with status='pending'), so tests must wait for the terminal status instead of
+    reading it synchronously.
+    """
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        s = next((s for s in client.get("/api/sessions").json() if s["id"] == session_id), None)
+        if s and s["status"] != "pending":
+            return s
+        time.sleep(0.02)
+    raise AssertionError(f"session {session_id} still pending after {timeout}s")
 
 FAKE_VL = json.dumps(
     [{"stroke": "backhand", "situation": "stretched wide", "outcome": "sliced short",
@@ -22,9 +39,11 @@ def fake_vl_ok(monkeypatch):
 def test_post_video_session_extracts_and_stores(client, fake_vl_ok):
     resp = client.post("/api/sessions", json={"video_url": URL, "played_at": "2026-07-06"})
     assert resp.status_code == 201
-    body = resp.json()
-    assert body["source"] == "video"
-    assert body["media_ref"] == URL
+    created = resp.json()
+    assert created["source"] == "video"
+    assert created["media_ref"] == URL
+    assert created["status"] == "pending"  # extraction dispatched to a background thread
+    body = _await_ingest(client, created["id"])
     assert body["status"] == "ingested"
     assert len(body["observations"]) == 1
     assert body["observations"][0]["stroke"] == "backhand"

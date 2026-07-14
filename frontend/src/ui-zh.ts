@@ -2,12 +2,13 @@
 // eyebrows). These strings never change, so they're translated once, by hand,
 // and seeded into the translation cache — the toggle switches them instantly
 // with no network round-trip. Free-form AI prose (briefing/statements/
-// observations) is NOT here; it goes through the Google translation path.
+// observations) is NOT here; it goes through the Qwen-MT translation path.
 //
 // Keys must match the exact English passed to t() at the call site.
 
 export const UI_ZH: Record<string, string> = {
   // Header / footer
+  Feedback: '反馈',
   'Your tennis game, remembered.': '你的网球，被记住。',
   'memory-first coach': '记忆优先的教练',
   'Rally · session 1 gives generic tips · session 8 knows your game':
@@ -92,6 +93,10 @@ export const UI_ZH: Record<string, string> = {
   outcome: '结果',
   error: '错误',
   'no memory change': '无记忆变化',
+  'no error pattern detected': '未发现 error pattern',
+  '↻ retry': '↻ 重试',
+  'Retry analysis': '重试分析',
+  'analyzing…': '分析中…',
 
   // Delete
   'Delete session': '删除记录',
@@ -102,4 +107,16 @@ export const UI_ZH: Record<string, string> = {
   Cancel: '取消',
   Delete: '删除',
   'Deleting…': '删除中…',
+
+  // Invite gate
+  'Rally is in private beta. Enter your invite code to continue.': 'Rally 目前处于内测阶段。请输入邀请码以继续。',
+  'That code is not valid or has been used up.': '邀请码无效或已被使用。',
+  'Something went wrong. Please try again.': '出了点问题，请重试。',
+  'Checking…': '验证中…',
+  Enter: '进入',
+
+  // Tour
+  Back: '上一步',
+  Next: '下一步',
+  Done: '完成',
 }

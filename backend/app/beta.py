@@ -1,0 +1,63 @@
+"""Beta access control (beta launch §2.1).
+
+A minimal invite-code gate. Codes live in the `invite_codes` table (inserted
+manually). On successful validation the client receives a signed `rally_beta`
+cookie; `require_beta` verifies it on protected routes. Tokens are signed with
+the stdlib hmac — no extra dependency. The whole gate is inert unless
+`config.BETA_GATE_ENABLED` is set, so dev and tests are unaffected by default.
+"""
+
+import hashlib
+import hmac
+import sqlite3
+
+from fastapi import HTTPException, Request
+
+from . import config
+
+COOKIE_NAME = "rally_beta"
+
+
+def sign_token(code: str) -> str:
+    """Return a signed token '<code>.<hexdigest>' for a validated invite code."""
+    sig = hmac.new(config.INVITE_TOKEN_SECRET.encode(), code.encode(), hashlib.sha256).hexdigest()
+    return f"{code}.{sig}"
+
+
+def verify_token(token: str | None) -> bool:
+    """Constant-time check that a token is well-formed and correctly signed."""
+    if not token or "." not in token:
+        return False
+    code, _, sig = token.rpartition(".")
+    expected = hmac.new(config.INVITE_TOKEN_SECRET.encode(), code.encode(), hashlib.sha256).hexdigest()
+    return hmac.compare_digest(sig, expected)
+
+
+def validate_code(conn: sqlite3.Connection, code: str) -> bool:
+    """Atomically consume one use of `code`; return True on success, False if unknown/exhausted."""
+    cur = conn.execute(
+        "UPDATE invite_codes SET used = used + 1 WHERE code = ? AND used < max_uses",
+        (code,),
+    )
+    return cur.rowcount > 0
+
+
+# Paths reachable without a valid beta cookie: the health check and invite
+# validate endpoint (exact match), plus any non-/api path (the SPA shell + static
+# assets, so the gate screen loads).
+_EXEMPT_PATHS = {"/api/health", "/api/invite/validate"}
+
+
+def require_beta(request: Request) -> None:
+    """FastAPI dependency: 403 if the gate is on and the beta cookie is missing/invalid.
+
+    Exempt: the invite endpoint, health checks, and every non-/api path (so the
+    frontend shell can load and show the gate screen). No-op when the gate is off.
+    """
+    if not config.BETA_GATE_ENABLED:
+        return
+    path = request.url.path
+    if not path.startswith("/api/") or path in _EXEMPT_PATHS:
+        return
+    if not verify_token(request.cookies.get(COOKIE_NAME)):
+        raise HTTPException(status_code=403, detail="Beta access required")

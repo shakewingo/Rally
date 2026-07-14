@@ -132,6 +132,28 @@ def test_improvement_moves_to_resolving(conn):
     assert conn.execute("SELECT status FROM patterns").fetchone()["status"] == "resolving"
 
 
+def test_neutral_only_session_creates_no_pattern(conn):
+    # Neutral observations carry no signal about a weakness → they never reach the proposer,
+    # so a session of nothing but neutral notes seeds zero patterns and leaves memory bare.
+    sid = _add_session(conn)
+    _add_obs(conn, sid, "neutral")
+    _add_obs(conn, sid, "neutral", stroke="backhand")
+    diff = Consolidator(conn).run_pattern()["diff"]
+    assert diff["new"] == 0
+    assert conn.execute("SELECT COUNT(*) c FROM patterns").fetchone()["c"] == 0
+
+
+def test_neutral_only_session_still_decays_existing(conn):
+    # With no valenced observations the proposer is skipped, but the decay pass still runs:
+    # an unmatched active pattern fades exactly as it would on an empty run.
+    sid = _add_session(conn)
+    _add_pattern(conn, severity=0.5)
+    _add_obs(conn, sid, "neutral")
+    diff = Consolidator(conn).run_pattern()["diff"]
+    assert diff["fading"] == 1
+    assert conn.execute("SELECT severity FROM patterns").fetchone()["severity"] == pytest.approx(0.425)
+
+
 def test_ewma_score(conn):
     sid = _add_session(conn)
     Consolidator(conn).apply_ops(_ops(ratings={"backhand": 40}), [sid])

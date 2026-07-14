@@ -19,10 +19,16 @@ QWEN_API_KEY = os.getenv("QWENCLOUD_API_KEY")  # validated lazily in qwen.py so 
 QWEN_BASE_URL = _env("QWEN_BASE_URL", "https://dashscope-intl.aliyuncs.com/compatible-mode/v1")
 QWEN_CHAT_MODEL = _env("QWEN_CHAT_MODEL", "qwen3.7-plus")
 QWEN_EMBEDDING_MODEL = _env("QWEN_EMBEDDING_MODEL", "text-embedding-v3")
+QWEN_MT_MODEL = _env("QWEN_MT_MODEL", "qwen-mt-plus")  # purpose-built translation model
 
 # --- Video ingestion  ---
-QWEN_VL_MODEL = _env("QWEN_VL_MODEL", "qwen3-vl-plus")  # duration cap ~1hr; qwen-vl-max caps ~40s
-QWEN_VL_FPS = float(_env("QWEN_VL_FPS", "2.0"))         # frames sampled/sec → drives token cost
+QWEN_VL_MODEL = _env("QWEN_VL_MODEL", "qwen3-vl-235b-a22b-instruct")  # best cost-effective choice
+QWEN_VL_JUDGE_MODEL = _env("QWEN_VL_JUDGE_MODEL", "qwen3.5-omni-plus")  # judge: reliable multimodal evaluator
+QWEN_VL_FPS = float(_env("QWEN_VL_FPS", "30.0"))         # frames sampled/sec → drives token cost
+
+# --- Beta monitoring: daily token budget (redesign: beta launch §2.2) ---
+DAILY_TOKEN_BUDGET = int(os.getenv("DAILY_TOKEN_BUDGET", "1000000"))   # tokens/day across all LLM calls
+TOKEN_BUDGET_WARN_RATIO = float(os.getenv("TOKEN_BUDGET_WARN_RATIO", "0.8"))  # log a warning past this fraction
 
 # Video constraints — hard = reject; soft = demo guardrail (VL API enforces the rest).
 VIDEO_ALLOWED_EXTS = (".mp4", ".mov", ".m4v", ".webm")  # common containers Qwen-VL accepts
@@ -38,11 +44,7 @@ OSS_ENDPOINT = os.getenv("OSS_ENDPOINT")
 OSS_BUCKET = os.getenv("OSS_BUCKET")
 OSS_ACCESS_KEY_ID = os.getenv("OSS_ACCESS_KEY_ID")
 OSS_ACCESS_KEY_SECRET = os.getenv("OSS_ACCESS_KEY_SECRET")
-
-# --- Alibaba Cloud Machine Translation (reuses OSS credentials by default) ---
-ALIMT_ACCESS_KEY_ID = os.getenv("ALIMT_ACCESS_KEY_ID", OSS_ACCESS_KEY_ID)
-ALIMT_ACCESS_KEY_SECRET = os.getenv("ALIMT_ACCESS_KEY_SECRET", OSS_ACCESS_KEY_SECRET)
-ALIMT_REGION = os.getenv("ALIMT_REGION", "cn-hangzhou")
+OSS_UPLOAD_TIMEOUT = int(_env("OSS_UPLOAD_TIMEOUT", "180"))  # per-request seconds; large clips over a slow link exceed oss2's 60s default
 
 DB_PATH = Path(_env("RALLY_DB_PATH", str(Path(__file__).resolve().parent.parent / "rally.db")))
 
@@ -65,6 +67,11 @@ REMINDER_ONLY_DECAY_M = 3    # reminder-only runs before a held pattern starts t
 CONCEPT_CADENCE_N = 5        # run the slow loop every N sessions ...
 CONCEPT_UNCLUSTERED_MIN = 3  # ... OR when this many active patterns are still unclustered
 CONCEPT_NEW_MIN_MEMBERS = 1  # min patterns to spawn a new concept (v1: no merge/split)
+
+# --- Beta access control (beta launch §2.1) ---
+BETA_GATE_ENABLED = os.getenv("BETA_GATE_ENABLED", "").lower() in ("1", "true", "yes")
+INVITE_TOKEN_SECRET = os.getenv("INVITE_TOKEN_SECRET", "dev-insecure-secret-change-me")
+FEEDBACK_URL = os.getenv("FEEDBACK_URL", "")  # Tally/Forms/问卷星 link; empty hides the button
 
 # --- Briefing  ---
 BRIEFING_TOP_PATTERNS = 8   # top active patterns (by severity) fed to the briefing
