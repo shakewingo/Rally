@@ -1,6 +1,8 @@
 """Daily token budget counter — in-memory, date-rollover reset."""
 
-from app import config
+import pytest
+
+from app import config, qwen
 from app.budget import TokenBudget
 
 
@@ -37,3 +39,12 @@ def test_snapshot_shape(monkeypatch):
     assert snap["used"] == 1200
     assert snap["budget"] == 5000
     assert isinstance(snap["date"], str) and len(snap["date"]) == 10
+
+
+def test_chat_raises_when_budget_exhausted(monkeypatch):
+    """Zero remaining → chat refuses before making a call."""
+    monkeypatch.setattr(config, "DAILY_TOKEN_BUDGET", 100)
+    monkeypatch.setattr(qwen.budget, "_date", qwen.budget._date)  # ensure no rollover
+    monkeypatch.setattr(qwen.budget, "_used", 100)                # fully spent
+    with pytest.raises(qwen.BudgetExceededError):
+        qwen.chat("hello")

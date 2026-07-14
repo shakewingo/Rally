@@ -13,6 +13,7 @@ from jinja2 import Environment, FileSystemLoader, StrictUndefined
 from openai import APIStatusError, APITimeoutError, APIConnectionError, OpenAI
 
 from . import config
+from .budget import budget
 
 logger = logging.getLogger(__name__)
 
@@ -21,6 +22,22 @@ _RETRYABLE = (APITimeoutError, APIConnectionError)
 
 VL_TIMEOUT = 180  # seconds — generous enough for a 60s clip through a busy VL endpoint
 VL_MAX_RETRIES = 3
+
+
+class BudgetExceededError(RuntimeError):
+    """Raised when the daily token budget is already spent at call time."""
+
+
+def _check_budget() -> None:
+    if budget.remaining() <= 0:
+        raise BudgetExceededError("Daily token budget reached")
+
+
+def _charge(completion) -> None:
+    """Record a completion's token usage against the daily budget (best-effort)."""
+    usage = getattr(completion, "usage", None)
+    budget.consume(getattr(usage, "total_tokens", 0) or 0)
+
 
 _PROMPTS_DIR = Path(__file__).resolve().parent.parent / "prompts"
 
@@ -58,6 +75,7 @@ def chat(
     high output variance across runs). Pass thinking=True for structured tasks where
     chain-of-thought reasoning quality is worth the ~35s latency cost.
     """
+    _check_budget()
     messages = []
     if system:
         messages.append({"role": "system", "content": system})
@@ -68,6 +86,7 @@ def chat(
         temperature=0.1,
         extra_body={"enable_thinking": thinking},
     )
+    _charge(completion)
     return completion.choices[0].message.content
 
 
@@ -106,6 +125,7 @@ def vl_chat(
     """
     model = model or config.QWEN_VL_MODEL
     last_exc: Exception | None = None
+    _check_budget()
 
     for attempt in range(VL_MAX_RETRIES + 1):
         try:
@@ -115,6 +135,7 @@ def vl_chat(
                 temperature=0.1,
                 timeout=VL_TIMEOUT,
             )
+            _charge(completion)
             return completion.choices[0].message.content
         except _RETRYABLE as e:
             last_exc = e
