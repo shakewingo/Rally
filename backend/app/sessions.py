@@ -56,6 +56,11 @@ class EpisodicStore:
             (played_at, video_url),
         )
         session_id = cur.lastrowid
+        # Commit the pending row before dispatching: the background thread uses its OWN
+        # connection and can't see this row until it's committed. Without this, the
+        # thread's observation insert fails the FK and its status update matches no row,
+        # stranding the session at 'pending' (only masked in prod by the ~30s VL latency).
+        self.conn.commit()
         db_path = str(config.DB_PATH)
         threading.Thread(
             target=self._extract_in_background,

@@ -1,6 +1,7 @@
 """log_video_session + dup scoping. extract_video faked; real SQLite."""
 
 import json
+import time
 
 import pytest
 
@@ -9,6 +10,21 @@ from app.sessions import EpisodicStore
 
 FAKE_VL = json.dumps([{"stroke": "serve", "outcome": "flat, wide", "confidence": 0.8, "source_ref": "00:01-00:04"}])
 URL = "https://cdn.example.com/swing.mp4"
+
+
+def _await_status(conn, session_id, timeout=5.0):
+    """Poll the session row until it leaves 'pending'; returns the hydrated session.
+
+    Extraction runs in a background daemon thread with its own connection, so the
+    terminal status ('ingested'/'failed') appears only after that thread commits.
+    """
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        row = EpisodicStore(conn).get_session(session_id)
+        if row["status"] != "pending":
+            return row
+        time.sleep(0.02)
+    raise AssertionError(f"session {session_id} still pending after {timeout}s")
 
 
 @pytest.fixture
@@ -25,7 +41,7 @@ def conn(tmp_path, monkeypatch):
 def test_log_video_session_ingests(conn, monkeypatch):
     monkeypatch.setattr(ingest, "extract_video", lambda url: (ingest.parse_observations(FAKE_VL), "qwen3-vl-plus"))
     sid = EpisodicStore(conn).log_video_session(URL, "2026-07-06")
-    row = EpisodicStore(conn).get_session(sid)
+    row = _await_status(conn, sid)  # extraction finishes in a background thread
     assert row["source"] == "video"
     assert row["media_ref"] == URL
     assert row["raw_note"] == ""
@@ -41,7 +57,7 @@ def test_log_video_session_raw_fallback_on_failure(conn, monkeypatch):
 
     monkeypatch.setattr(ingest, "extract_video", boom)
     sid = EpisodicStore(conn).log_video_session(URL, None)
-    row = EpisodicStore(conn).get_session(sid)
+    row = _await_status(conn, sid)
     assert row["status"] == "failed"
     assert row["media_ref"] == URL  # clip link kept for retry
     assert row["observations"] == []
