@@ -69,6 +69,10 @@ def test_health_is_never_gated(gated_client):
     assert gated_client.get("/api/health").status_code == 200
 
 
+def test_health_mt_is_gated(gated_client):
+    assert gated_client.get("/api/health/mt").status_code == 403
+
+
 def test_validate_bad_code_403(gated_client):
     assert gated_client.post("/api/invite/validate", json={"code": "NOPE"}).status_code == 403
 
