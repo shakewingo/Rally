@@ -347,7 +347,11 @@ export default function App() {
           </div>
         </header>
 
-        {scores && <Dashboard scores={scores} focus={focus} frameworks={frameworks} />}
+        {scores && (
+          <div data-tour="dashboard">
+            <Dashboard scores={scores} focus={focus} frameworks={frameworks} />
+          </div>
+        )}
 
         {/* Diff banner — the memory-loop money-shot, promoted to a full-width toast */}
         {banner && (
@@ -357,9 +361,11 @@ export default function App() {
         )}
 
         {briefing ? (
-          <BriefingCard briefing={briefing} onRefresh={genBriefing} busy={briefingBusy} />
+          <div data-tour="briefing">
+            <BriefingCard briefing={briefing} onRefresh={genBriefing} busy={briefingBusy} />
+          </div>
         ) : (
-          <section className="card p-6 rise" style={{ animationDelay: '180ms' }}>
+          <section className="card p-6 rise" data-tour="briefing" style={{ animationDelay: '180ms' }}>
             <div className="eyebrow" style={{ color: 'var(--green)' }}>{t('Before your next session')}</div>
             <h2 className="heading mt-1">{t('Briefing')}</h2>
             <p className="caption mt-1">
@@ -377,7 +383,7 @@ export default function App() {
         )}
 
         {/* Log a session */}
-        <section className="card p-6 rise" style={{ animationDelay: '260ms' }}>
+        <section className="card p-6 rise" data-tour="log" style={{ animationDelay: '260ms' }}>
           <h2 className="heading">{t('Log a Session')}</h2>
           <p className="caption mt-0.5">
             {t('Jot down what you worked on. Rally reads between the lines.')}
@@ -537,8 +543,10 @@ export default function App() {
         </section>
 
         <section className="grid gap-4 lg:grid-cols-2 lg:h-[600px]">
-          <ScoutReport patterns={patterns} />
-          <Journal sessions={sessions} onDelete={setPendingDelete} onRetry={retrySession} deleting={deleting} retrying={retrying} />
+          <div data-tour="scout-report" className="h-full"><ScoutReport patterns={patterns} /></div>
+          <div data-tour="journal" className="h-full">
+            <Journal sessions={sessions} onDelete={setPendingDelete} onRetry={retrySession} deleting={deleting} retrying={retrying} />
+          </div>
         </section>
 
         <footer className="pt-2 pb-6 text-center">
