@@ -26,6 +26,10 @@ QWEN_VL_MODEL = _env("QWEN_VL_MODEL", "qwen3-vl-235b-a22b-instruct")  # best cos
 QWEN_VL_JUDGE_MODEL = _env("QWEN_VL_JUDGE_MODEL", "qwen3.5-omni-plus")  # judge: reliable multimodal evaluator
 QWEN_VL_FPS = float(_env("QWEN_VL_FPS", "30.0"))         # frames sampled/sec → drives token cost
 
+# --- Beta monitoring: daily token budget (redesign: beta launch §2.2) ---
+DAILY_TOKEN_BUDGET = int(os.getenv("DAILY_TOKEN_BUDGET", "1000000"))   # tokens/day across all LLM calls
+TOKEN_BUDGET_WARN_RATIO = float(os.getenv("TOKEN_BUDGET_WARN_RATIO", "0.8"))  # log a warning past this fraction
+
 # Video constraints — hard = reject; soft = demo guardrail (VL API enforces the rest).
 VIDEO_ALLOWED_EXTS = (".mp4", ".mov", ".m4v", ".webm")  # common containers Qwen-VL accepts
 VIDEO_CONTENT_TYPES = {".mp4": "video/mp4", ".mov": "video/quicktime",
