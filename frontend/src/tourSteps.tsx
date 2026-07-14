@@ -57,8 +57,8 @@ export function getTourSteps(lang: Lang): TourStep[] {
       content: (
         <p>
           {zh
-            ? '在这里记录你的任何想法、经历、反思。Rally 会从你的文字中提取关键信息，更新你的记忆系统。'
-            : 'Jot down any thought, experience, or reflection here. Rally pulls the key signals from your words and updates your memory.'}
+            ? '在这里记录你的任何想法、经历、反思。Rally 会从你的文字或视频中提取关键信息，更新你的记忆系统。'
+            : 'Jot down any thought, experience, or reflection here. Rally pulls the key signals from your words or videos and updates your memory.'}
         </p>
       ),
     },
@@ -69,8 +69,8 @@ export function getTourSteps(lang: Lang): TourStep[] {
       content: (
         <p>
           {zh
-            ? '每记录一条 Session，Rally 的记忆系统就会提取 Observation（观察点）——你日志中具体的事实、想法和行动。点击任意 session 查看它的 observations。'
-            : 'Every session you log feeds the memory system, which extracts Observations — the concrete facts, thoughts, and actions in your log. Click any session to see its observations.'}
+            ? '每记录一条 session，Rally 的「快记忆」系统就会立即提取 observation（观察点）——你日志中具体的事实、想法和行动。点击任意 session 查看它的 observations。'
+            : "Every session you log feeds Rally's fast memory, which immediately extracts Observations — the concrete facts, thoughts, and actions in your log. Click any session to see its observations."}
         </p>
       ),
     },
@@ -84,6 +84,7 @@ export function getTourSteps(lang: Lang): TourStep[] {
           <li>{zh ? '状态：active（活跃）、resolving（消退中）、resolved（已解决）。' : 'Status: active, resolving, resolved. New finds are active; they fade when they stop appearing.'}</li>
           <li>{zh ? 'Score：综合出现频率、最近性与重要性，越高越显著。' : 'Score: blends frequency, recency, and severity — higher means more prominent.'}</li>
           <li>{zh ? 'Seen X times：这个 pattern 在日志中出现了多少次。' : 'Seen X times: how often this pattern showed up in your logs.'}</li>
+          <li>{zh ? 'Concept：Rally 的「慢记忆」系统在积累几轮后，会把相关的活跃 pattern 聚成一个 concept——这是快记忆之外更高层的归纳。' : "Concept: Rally's slow memory kicks in after several rounds, clustering related active patterns into a higher-level concept — the reflective counterpart to the fast memory above."}</li>
         </ul>
       ),
     },
