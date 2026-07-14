@@ -75,6 +75,7 @@
 
 html, body, #root { min-height: 100%; }
 body {
+  font-size: 115%;   /* cascade-zoom the entire rem/px-in-rem typography scale */
   background:
     radial-gradient(1200px 600px at 100% -10%, #faf6ee 0%, transparent 60%),
     var(--paper);
