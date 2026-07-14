@@ -52,15 +52,28 @@ export default function TourOverlay({ onClose }: { onClose: () => void }) {
     return () => window.removeEventListener('keydown', onKey)
   })
 
-  // Tooltip position: centered when unanchored, else below (or above) the target.
+  // Tooltip position: centered when unanchored, else anchored near the target but
+  // always clamped into the viewport on BOTH axes — a target taller than the screen
+  // (e.g. a long journal) must never push the card off-screen and trap the user.
   const pad = 8
+  const CARD_W = 340
+  const CARD_H = 300 // conservative height estimate for vertical clamping
   const tooltipStyle: CSSProperties = rect
     ? {
         position: 'fixed',
-        top: step.placement === 'top' ? undefined : rect.top + rect.height + pad,
-        bottom: step.placement === 'top' ? window.innerHeight - rect.top + pad : undefined,
-        left: Math.max(12, Math.min(rect.left, window.innerWidth - 360)),
-        width: 340,
+        // Prefer just below the target; if that runs off the bottom, sit just above it;
+        // finally clamp so the card is always fully visible.
+        top: Math.max(
+          12,
+          Math.min(
+            rect.top + rect.height + pad <= window.innerHeight - CARD_H
+              ? rect.top + rect.height + pad
+              : Math.max(rect.top - CARD_H - pad, 12),
+            window.innerHeight - CARD_H - 12,
+          ),
+        ),
+        left: Math.max(12, Math.min(rect.left, window.innerWidth - CARD_W - 12)),
+        width: CARD_W,
       }
     : { position: 'fixed', top: '50%', left: '50%', transform: 'translate(-50%, -50%)', width: 360 }
 

@@ -199,7 +199,7 @@ export default function Journal({ sessions, onDelete, onRetry, deleting, retryin
 }) {
   const t = useTranslate()
   return (
-    <div className="card p-6 rise flex flex-col lg:h-full lg:min-h-0" style={{ animationDelay: '320ms' }}>
+    <div data-tour="journal" className="card p-6 rise flex flex-col lg:h-full lg:min-h-0" style={{ animationDelay: '320ms' }}>
       <div className="flex items-baseline justify-between gap-3 shrink-0">
         <div>
           <h2 className="heading">{t('Journal')}</h2>

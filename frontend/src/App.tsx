@@ -546,10 +546,8 @@ export default function App() {
         </section>
 
         <section className="grid gap-4 lg:grid-cols-2 lg:h-[600px]">
-          <div data-tour="scout-report" className="h-full"><ScoutReport patterns={patterns} /></div>
-          <div data-tour="journal" className="h-full">
-            <Journal sessions={sessions} onDelete={setPendingDelete} onRetry={retrySession} deleting={deleting} retrying={retrying} />
-          </div>
+          <ScoutReport patterns={patterns} />
+          <Journal sessions={sessions} onDelete={setPendingDelete} onRetry={retrySession} deleting={deleting} retrying={retrying} />
         </section>
 
         <footer className="pt-2 pb-6 text-center">

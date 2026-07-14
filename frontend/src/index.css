@@ -74,8 +74,11 @@
 }
 
 html, body, #root { min-height: 100%; }
+/* Beta readability: scale the whole UI ~15%. The typography classes and many
+   inline styles use fixed px, so a font-size bump alone doesn't cascade — `zoom`
+   uniformly enlarges every box, text, and border. Well-supported in Chromium. */
+:root { zoom: 1.15; }
 body {
-  font-size: 115%;   /* cascade-zoom the entire rem/px-in-rem typography scale */
   background:
     radial-gradient(1200px 600px at 100% -10%, #faf6ee 0%, transparent 60%),
     var(--paper);
