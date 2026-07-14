@@ -1,7 +1,6 @@
 """Rally backend package.
 
-Flat by intent — a folder per concern would over-nest a 12-module app. This map
-names each module's role so the memory-agent CORE stays easy to find; peripheral
+This map names each module's role so the memory-agent CORE stays easy to find; peripheral
 modules are deliberately kept thin and out of the core's import path.
 
 Core (the memory agent — the heart of Rally):
