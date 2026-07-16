@@ -20,7 +20,8 @@ frontend/dist/
 
 # Local drafts / IDE run configs (not part of the app)
 ui_draft/
-.claude/launch.json
+.claude/
+docs/superpowers/
 
 # OS / editor
 .DS_Store

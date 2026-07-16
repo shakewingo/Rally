@@ -51,18 +51,18 @@ def wipe(conn) -> None:
 def report(agent: MemoryAgent) -> None:
     """Print the derived memory state straight from the DB."""
     print("\n── SCOUT REPORT (patterns, incl. faded) ──")
-    for p in agent.memory.list_patterns(include_faded=True):
+    for p in agent.list_patterns(include_faded=True):
         print(f"  [{p['tag']:11}] {p['dimension']:11} s={p['severity']:.2f} seen={p['seen']} "
               f"relapse={p['relapse_count']} :: {p['statement']}")
 
     print("\n── FRAMEWORK TREE (concepts) ──")
-    for c in agent.memory.list_concepts():
+    for c in agent.list_concepts():
         print(f"  [{c['framework']:20}] {c['label']:26} s={c['severity']:.2f} {c['valence_state']}")
         for m in c["members"]:
             print(f"        - ({m['dimension']}) {m['statement']}")
 
-    sc = agent.memory.get_scores()
-    focus = agent.memory.get_focus()
+    sc = agent.get_scores()
+    focus = agent.get_focus()
     print(f"\n── SCORES ──  overall={sc['overall']}  streak={agent.episodes.week_streak()}")
     print(f"── FOCUS ──  stroke={focus['stroke']}  framework={focus['framework']}")
     for d in sc["dimensions"]:

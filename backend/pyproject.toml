@@ -2,6 +2,7 @@
 name = "rally-backend"
 version = "0.1.0"
 description = "Rally — AI tennis memory coach (backend)"
+license = "MIT"
 requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.115",

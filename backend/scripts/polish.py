@@ -417,7 +417,7 @@ def cmd_inspect(args):
     if not getattr(args, "no_brief", False):
         print(f"\n── BRIEFING ──")
         from app import qwen, config
-        ctx = agent.memory.briefing_context()
+        ctx = agent.briefing_context()
         brief_system = qwen.render_prompt("briefing_system.jinja")
         brief_user = qwen.render_prompt("briefing_user.jinja", ctx=ctx)
         brief_reply = qwen.chat(brief_user, system=brief_system, model=config.QWEN_CHAT_MODEL)
@@ -437,11 +437,11 @@ def cmd_inspect(args):
         print(f"  {content[:200]}...")
 
     # --- Write snapshots ---
-    scores = agent.memory.get_scores()
-    focus = agent.memory.get_focus()
-    frameworks = agent.memory.framework_health()
-    all_patterns = agent.memory.list_patterns(include_faded=True)
-    all_concepts = agent.memory.list_concepts()
+    scores = agent.get_scores()
+    focus = agent.get_focus()
+    frameworks = agent.framework_health()
+    all_patterns = agent.list_patterns(include_faded=True)
+    all_concepts = agent.list_concepts()
 
     write_snapshot(aid, "01-observations", all_observations)
     write_snapshot(aid, "02-patterns", all_patterns)

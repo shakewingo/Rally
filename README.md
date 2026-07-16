@@ -5,17 +5,28 @@ gets sharper every time you play. Built solo for the Qwen Cloud Global AI Hackat
 (MemoryAgent track).
 
 Session 1 gives generic tips; session 8 says something specific and personal. That difference
-*is* the product: an episodic → semantic → derived three-tier memory with a consolidation +
-decay loop, where the dashboard is a window into memory state rather than hand-entered data.
+*is* the product: an episodic → observed -> semantic -> derived three-tier memory that integrates a fast and slow
+consolidation loop, where the final dashboard is a window into memory state rather than hand-entered data.
 
-See [PLAN.md](PLAN.md) for the full architecture, data shapes, and design rationale.
+See [PLAN.md](PLAN.md) for the full architecture, design rationale, product shapes.
+
+## Architecture
+
+![Rally architecture: input layer, modality-decoupled ingestion, MemoryAgent core (episodic store, fast pattern loop, slow concept loop, derived state), reasoning, and output](docs/images/arch.png)
+
+Text notes and video clips flow through a modality-decoupled ingestor into one `Observation`
+schema. The `MemoryAgent` core runs a fast per-session loop (Qwen matches observations to
+patterns; a rule-based state machine judges the transitions) and a slower loop that clusters
+patterns into concepts docked to five fixed frameworks. Derived state (stroke scores, framework
+health) feeds both the dashboard and a Qwen-reasoned pre-session briefing — nothing on the
+dashboard is hand-entered.
 
 ## Stack
 
 - **Models (Qwen Cloud API):** `qwen3.7-plus` for extraction / consolidation / briefing,
-  `text-embedding-v3` for retrieval, `qwen3-vl-plus` for video ingestion (fps configurable via
+  `qwen3.5-omni-plus` for video ingestion (fps configurable via
   `QWEN_VL_FPS`).
-- **Backend:** Python 3.12 + FastAPI, SQLite (episodic, semantic, scores, embeddings).
+- **Backend:** Python 3.12 + FastAPI, SQLite (episodic, semantic, scores).
 - **Frontend:** React + Vite + Tailwind + Recharts.
 - **Deploy:** single Alibaba Cloud ECS instance; FastAPI serves the built frontend, so one
   uvicorn process runs the whole product.
@@ -58,7 +69,7 @@ uv run pytest -m live -o addopts=""    # + live Qwen integration tests
 See [backend/tests/README.md](backend/tests/README.md) for what's covered and the
 conventions (TDD, mock only at the model boundary, `live` marker).
 
-## Seed data
+## Seed data, inspection & polish loop
 
 `data/seed_sessions.jsonl` holds 67 real coaching notes (cleaned by
 [data/build_seed.py](data/build_seed.py), dates mocked to ~2 lessons/week). Replay them
@@ -76,6 +87,23 @@ uv run python scripts/seed.py --consolidate      # full corpus through the memor
 incrementally (one `consolidation_runs` row per session); `--lessons` replays only the
 listed lesson numbers, for a tight demo arc.
 
+Quality iteration runs on a separate harness, [backend/scripts/polish.py](backend/scripts/polish.py),
+that automates a **seed → inspect → judge → diff → inspect → judge** loop: `inspect` drives
+seed (or generated mock) sessions through the full pipeline and snapshots every tier
+(extraction, pattern, concept, briefing); `judge` scores a snapshot with a stronger Qwen model
+acting as evaluator; `gen` synthesizes mock sessions for other player personas/languages to
+test generalization; and `diff` compares two attempts tier-by-tier so a prompt or state-machine
+change can be measured, not just eyeballed.
+
+```bash
+cd backend
+uv run python scripts/polish.py inspect --lessons 15,16,47 --fresh --attempt-id baseline
+uv run python scripts/polish.py judge --attempt-id baseline --judge-model qwen-max
+uv run python scripts/polish.py gen --persona beginner-cn --count 10 --language cn
+uv run python scripts/polish.py diff baseline fix-extraction-prompt
+uv run python scripts/polish.py report                                    # markdown summary across attempts
+```
+
 ## Deploy (Alibaba Cloud ECS)
 
 One-time server prep: `deploy/prep.sh`; after that every deploy is:
@@ -87,71 +115,6 @@ ECS_HOST=ecs-user@<instance-ip> ECS_SSH_KEY=~/.ssh/key.pem ./deploy/deploy.sh
 The frontend is built locally and rsynced, so the server needs only `uv` — no node.
 Config comes from `/opt/rally/backend/.env` (see [backend/.env.example](backend/.env.example)).
 
-## Memory design (one paragraph)
+**Finally, welcome to use our beta version here**: http://8.149.134.170/
 
-Consolidation follows the cursor + append-only-truth + derived-views pattern used by
-production agent frameworks: episodic sessions are immutable, a cursor-based consolidation
-job reads only new observations and emits strict JSON ops
-(`new_patterns / strengthen / resolve / session_ratings`) that code applies mechanically, and
-every run is logged to `consolidation_runs` — so decay is mechanical, memory is replayable, and
-every briefing is traceable to the observations that produced it.
-
-### Memory core (Day 2)
-
-After a session is logged, `POST /api/consolidate` runs the reflection step: a single Qwen call
-proposes ops against the current patterns; [backend/app/memory.py](backend/app/memory.py) applies
-the strength math deterministically (decay `×0.85`, strengthen `+=0.3×(1−s)`, fade floor `0.25`,
-new `0.5`) and updates EWMA dimension scores (`0.35×rating + 0.65×score`). It is cursor-based
-(reads only sessions past `meta.consolidation_cursor`), idempotent, and failure-safe (a bad model
-reply is logged and skipped, never corrupting memory). Read it back via `GET /api/patterns` (the
-Scouting Report — active + resolved, faded hidden unless `?include_faded=1`) and `GET /api/scores`
-(dimension scores + overall + current focus). The consolidation constants live in one tunable
-block in [backend/app/config.py](backend/app/config.py).
-
-### Briefing (Day 3)
-
-`POST /api/briefing` assembles a bounded memory packet — top patterns by strength, the six
-dimension scores with deltas, the current focus, and any resolved weaknesses — purely from the
-consolidated tables (no raw logs, no embeddings), then makes one Qwen reasoning call to write a
-short pre-session briefing. It's stored to `briefings` with the exact context it used
-(`context_json`), so every briefing is traceable to the memory that produced it. `GET /api/briefing`
-returns the latest. Thin memory yields generic advice; rich memory yields specific advice — the
-same code, which is the "session 1 vs session 8" demo.
-
-### Dashboard (Day 4)
-
-One React screen (warm-paper aesthetic, Instrument Sans + IBM Plex Mono) that renders memory
-state — nothing is hand-entered. A radar + per-dimension scores with deltas, an overall ring, a
-weekly streak, and the current focus come from `/api/scores`; the **Scout Report** groups patterns
-by status (active / faded / resolved) and tags each with its lifecycle state
-(`new` / `strengthened` / `fading` / `faded` / `resolved`) derived from `patterns.last_change` +
-`status`, with a "see active only" toggle; the **Journal** shows each entry (note or clip) with the
-consolidation diff that session produced (`/api/sessions` joins `consolidation_runs`); the briefing
-card sits on top. `fading` is precise — active but declining in the latest run, disjoint from `faded`
-(crossed the floor) — not a heuristic.
-
-### Video ingestion (Day 5)
-
-A clip is a first-class input alongside a text note — pasted as a public URL or uploaded as a
-file — and flows through the exact same `Observation` schema and memory loop, no special-casing
-downstream. [backend/app/qwen.py](backend/app/qwen.py)'s `vl_chat` sends the whole clip to
-`qwen3-vl-plus` (frame sampling rate tunable via `QWEN_VL_FPS`, default 2.0 fps); the VL prompt
-in `backend/prompts/video_extraction_*.jinja` returns the same JSON contract as the text
-extractor, so `parse_observations` is reused verbatim ([backend/app/ingest.py](backend/app/ingest.py)'s
-`extract_video`).
-
-[backend/app/video.py](backend/app/video.py) owns the clip-intake constraints — mp4/mov/m4v/webm
-containers, ≤ 60s, ≤ 100 MB, 480–2560px — enforced in layers: the frontend does a client-side
-`<video>.loadedmetadata` pre-check before any upload spend; a pasted URL gets a cheap
-scheme/extension/HEAD pre-flight (`check_video_url`, warn-allow on HEAD failure since presigned
-OSS URLs are signed for GET and reject HEAD); duration and resolution ultimately can't be read
-from a link, so those are enforced by the VL API itself, with the raw-fallback safety net
-(`sessions.log_video_session`) catching anything that slips through. `POST /api/uploads` puts an
-uploaded file straight to Alibaba OSS (`upload_clip`, public-read ACL, original container
-preserved) and hands back a `video_url` to log via `POST /api/sessions`; OSS access is configured
-via `OSS_ENDPOINT` / `OSS_BUCKET` / `OSS_ACCESS_KEY_ID` / `OSS_ACCESS_KEY_SECRET` (see
-[backend/.env.example](backend/.env.example)), lazily so the text-only path never needs them.
-Public-read was chosen over presigned GET so the Journal's inline `<video>` can play the clip
-directly with no token dance. The env vars ship to the ECS instance via `deploy/prep.sh`
-alongside `QWENCLOUD_API_KEY`.
-
+**Wishing you progress! 🍀**

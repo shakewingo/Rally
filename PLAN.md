@@ -4,7 +4,7 @@
 > tennis game across sessions and gets sharper every time you play.
 
 **Hackathon:** Qwen Cloud Global AI Hackathon · **Track:** MemoryAgent · **Team:** solo
-**Build ends:** Jul 8, 2026 · **Submit:** Jul 9, 2026 · **Today:** Jul 2, 2026 · 
+**Build ends:** Jul 16, 2026 · **Submit:** Jul 20, 2026 · **Today:** Jul 2, 2026 · 
 **Official website:** https://www.qwencloud.com/challenge/hackathon
 
 ---
@@ -209,7 +209,7 @@ memory loop visible to judges without explaining any theory — memory *evolutio
   is the serverless alternative if ECS setup drags.)
 - **Repo:** single mono-repo, `backend/` + `frontend/`, README with this architecture.
 
-## 6. One-week plan (Jul 2 → Jul 9)
+## 6. One-week plan (scope for Jul 2 → Jul 9)
 
 **Principle:** de-risk the two scary things *first* (Alibaba deploy, and the memory core), keep
 text-only shippable at every checkpoint, and protect ~1.5 days at the end for video + deck.
@@ -488,136 +488,18 @@ Planned + executed via a spec → plan → task-by-task build (docs in `docs/sup
 **Deadline: Jul 9, 2026, 2:00pm PDT.** Judging Jul 10–31; winners ~Aug 7. MemoryAgent prize:
 $7,000 cash + $3,000 credits (+ top-10 honorable mentions $500/$500, top-10 blog posts $500/$500).
 
-- [ ] GitHub repo, public, **with an open-source LICENSE file** (hard requirement)
-- [ ] **Proof of Alibaba Cloud backend deployment**: link to a code file showing Alibaba
+- [x] GitHub repo, public, **with an open-source LICENSE file** (hard requirement)
+- [X] **Proof of Alibaba Cloud backend deployment**: link to a code file showing Alibaba
       Cloud services/API usage **+ a screen recording** demonstrating it running there
-- [ ] **Architecture diagram** showing how components connect (the §4 mermaid, exported)
+- [X] **Architecture diagram** showing how components connect (the §4 mermaid, exported)
 - [ ] Demo video **< 3 minutes** (not 5!), public on YouTube/Vimeo/Youku, showing the
       functional project — script the session-1-vs-session-8 arc to fit
-- [ ] Text description of features & functionality + track identification (Track 1: MemoryAgent)
-- [ ] Uses Qwen models on Qwen Cloud (README documents which models, where)
+- [X] Text description of features & functionality + track identification (Track 1: MemoryAgent)
+- [X] Uses Qwen models on Qwen Cloud (README documents which models, where)
 - [ ] *Optional but cheap:* blog/social post on the build journey — separate $500 prize pool,
       stackable with the grand prize
 
-## 8. Risks & mitigations
-
-- **Alibaba deploy eats the final day** → prove the deploy pipeline on Day 0, not Day 7.
-- **Memory looks thin in the demo** → seed 8–10 realistic sessions so patterns are mature.
-- **Video scope creep** → hard cut-line at Day 5; text-only is the real deliverable.
-- **Qwen-VL over-promises** → frame video as *qualitative* observation, never biomechanics.
-- **$40 token budget** → default to `qwen-plus`, cache extractions, avoid re-consolidating
-  unchanged history.
-- **Solo bandwidth** → every checkpoint leaves a shippable text-only build; scope shrinks
-  gracefully, never breaks.
-- **3-minute video ceiling** (rules say <3 min, not 5) → the demo can carry only one story:
-  session-1 briefing vs session-8 briefing, with the "Rally updated its notes" banner as the
-  visible memory loop. Everything else is a screenshot in the description, not video time.
-
-## 9. Technique notes — patterns borrowed from nanobot
-
-> Source: deep architecture review of `HKUDS/nanobot` (memory/consolidation subsystem) vs
-> Claude Code — see `~/Desktop/Code.nosync/nanobot/my-roadmap/code-review.md`. Rally's memory
-> core (episodic → consolidation + decay → semantic → derived) is the same shape as nanobot's
-> `history.jsonl` → Dream/Consolidator → `MEMORY.md` pipeline, so these transfer directly.
-
-### Adopt (slots into Day 2 memory core; near-zero extra cost)
-
-1. **Cursor-based consolidation** (nanobot `.dream_cursor`). Keep a monotonic
-   `consolidation_cursor` (last consolidated observation/session id) in SQLite. Each
-   consolidation run reads only *new* observations + current semantic memory — cost is
-   O(new data), idempotent, re-runnable. This is the concrete mechanism behind the
-   "$40 budget / avoid re-consolidating unchanged history" mitigation in §8.
-2. **Append-only truth + derived views** (ContextGovernor discipline: never mutate persisted
-   history; govern a copy). Episodic store is immutable truth; semantic patterns and dimension
-   scores are *recomputed views*. Decay never deletes an episode — it only lowers a strength
-   value in the semantic layer. Payoff: memory is auditable (timeline = replay), and a better
-   consolidation prompt later can wipe + re-derive semantic memory with zero data loss.
-3. **Consolidation as a constrained reflection job** (Dream: memory writes get the narrowest
-   powers). Consolidation is a dedicated Qwen call emitting strict JSON ops —
-   `strengthen[] / decay[] / new_pattern[]` against existing patterns — not a freeform
-   summary. Code applies the strength math; the LLM only proposes. Mechanical decay,
-   debuggable loop.
-4. **Raw fallback on extraction failure** (nanobot `raw_archive`). If Qwen structured
-   extraction fails on a note, store the raw note in episodic with `observations: []` and mark
-   for retry. Never lose user input to a parse error — one try/except.
-5. **Consolidate only at clean boundaries** (nanobot & CC both: never cut mid tool-chain).
-   Rally invariant: consolidation runs at *session* boundaries after ingestion completes,
-   never on partial observations.
-6. **Memory as human-readable, inspectable state** (both systems: Markdown/JSONL, no opaque
-   vector store). Semantic patterns are plain-English statements with metadata — "backhand
-   slice floats long under pressure — strength 0.82, reinforced 3×, last seen Jul 5" — shown
-   verbatim in the memory timeline. For the MemoryAgent track, *showing the memory evolve*
-   beats any chart.
-7. **Observability on the memory loop** (top recommendation in the review). Log every
-   consolidation run (input observations; patterns created/strengthened/fading) to a
-   `consolidation_runs` table. That table *is* the memory-timeline UI for free, and it's how
-   we debug "why did session 8's briefing say that?" (Day 2–4.)
-
-### Explicitly not borrowing (and why — useful if judges ask)
-
-- Channel adapters, tool loop, self-healing context pipeline, subagent system: those solve
-  "unattended agent survives indefinitely"; Rally is a request/response pipeline, not a
-  long-running agent loop.
-- nanobot's own lesson backs the §3 "no multi-agent orchestration" cut: its subagents are
-  deliberately serial, non-nested, 1-concurrent — *simplicity is risk control, not a
-  capability gap*. Cite this if asked why Rally isn't multi-agent.
-
-### README/deck line (rubric: 30% technical depth)
-
-> Consolidation design follows the cursor + append-only-truth + derived-views pattern used by
-> production agent frameworks (nanobonotes and clips — the ground truth Rally never editsGt, Claude Code) — with a structured-ops reflection step
-> so decay is mechanical, memory is replayable, and every briefing is traceable to the
-> observations that produced it.
-
-
 ## My Scratchpad
-TODO: 
-
-~~0. Enhance accuracy of consolidation~~\
-~~1. Loop prompting and real data test + video accuracy~~\
-
-    ```
-    We are almost finish the memory system building for this project and now step into the polishing result phase.
-
-    I want you, considering youself as a senior full-stack engineer, great product
-    manager and tennis enthuist to build a loop that can evaluate -> analyze ->
-    polish -> evaluate the quality of our three-tier memory design.
-
-    This should include:
-    1. Using current real data from @data/seed_sessions.jsonl and leverage script
-    @backend/scripts/seed_inspect.py to check on each intermediate result changing, such as how raw data becomes to observation, how obs becomes pattern, then pattern becomes concept, finally impact framework and dimension score.
-    2. Generate more raw data that mock different kinds of tennis enthusit and different styles of making notes to test the generalization of the system.
-    3. Question each single intermediate result whether it is reasonable, e.g. if the
-    observation extracted is legit to split raw data to certain error_pattern, outcome,
-    evidence_type, reccurence etc; if certain observation is legit to be assigned an existing pattern or created pattern; if a pattern is legit to be assgiend to certain concept; if the severity score changing is reasonable.
-
-    If there's some section that seems off, dig into the reason behind and make good
-    guess about which part should be attempted and may fix/improve the situation.
-    The attempts you make include but not limited to: 1) user/system prompts
-    changing, different model changing; 2)state transition method changing in fast
-    loop and slow loop; 3) scorig computation changing among their sections; 4)
-    current focus and briefing consideration etc.
-
-    Write down your observation, reasoning process, attempts and the result. Your
-    final attempt should clearly show improvement for the things that you try to
-    resolve in either quantitative and qualitative way.
-
-    Do not worry about video ingestion quality - we will make a separate polishing
-    loop for it.
-
-    Create a new branch for this polishing loop task.
-    ```
-
-~~2. Bilingual support~~\
-~~3. Hint about about status def~~\
-~~4. Delete obs - what needs to be deleted and the impact of anything related to score~~\
-~~5. Deploy in product~~\
-~~6. Add hint for some definitons in UI; font size;~~ video log styling\
-7. Improve video clips observation quality、
+1. Improve video clips observation quality、
    - problem: omni-plus too aggresive, qwen3-vl-235b too conservative, qwen3-vl-plus quality is the worst. omni-plus still shows inaccuracy (基本的正反手还会弄错，比如demo_2的6-8 sec) and unstable even w tempature=0.1\
-   - "neutral" type becomes new patten is not what we want
-8. Improve translation quality\
-9. Beta version publish prep\
-  - UI enhance, e.g. video observation
-  - product tour & feedback collection
-  - beta user invitation code & cost monitoring
+   ~~- "neutral" type becomes new patten is not what we want - Solution: filter out neutral before propose_ops~~
