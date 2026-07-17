@@ -33,8 +33,32 @@ def verify_token(token: str | None) -> bool:
     return hmac.compare_digest(sig, expected)
 
 
+def get_current_user_id(request: Request) -> str:
+    """Resolve this request's identity: the invite code from a valid signed
+    cookie, or config.DEV_USER_ID when the gate is off or the cookie is
+    missing/invalid.
+
+    Only reachable with a missing/invalid cookie for exempt paths (e.g.
+    /api/health) — require_beta already 403s protected routes before this
+    runs for a request without a valid cookie.
+    """
+    if config.BETA_GATE_ENABLED:
+        token = request.cookies.get(COOKIE_NAME)
+        if verify_token(token):
+            code, _, _ = token.rpartition(".")
+            return code
+    return config.DEV_USER_ID
+
+
 def validate_code(conn: sqlite3.Connection, code: str) -> bool:
-    """Atomically consume one use of `code`; return True on success, False if unknown/exhausted."""
+    """Atomically consume one use of `code`; return True on success, False if unknown/exhausted.
+
+    Always rejects `config.DEV_USER_ID` even if a row with that exact code
+    exists — that identity is reserved for local dev/test/health-check
+    fallback and must never be redeemable as a real invite code.
+    """
+    if code == config.DEV_USER_ID:
+        return False
     cur = conn.execute(
         "UPDATE invite_codes SET used = used + 1 WHERE code = ? AND used < max_uses",
         (code,),

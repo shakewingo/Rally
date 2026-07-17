@@ -46,7 +46,15 @@ OSS_ACCESS_KEY_ID = os.getenv("OSS_ACCESS_KEY_ID")
 OSS_ACCESS_KEY_SECRET = os.getenv("OSS_ACCESS_KEY_SECRET")
 OSS_UPLOAD_TIMEOUT = int(_env("OSS_UPLOAD_TIMEOUT", "180"))  # per-request seconds; large clips over a slow link exceed oss2's 60s default
 
+# Control DB: invite_codes only, global (not per-user).
 DB_PATH = Path(_env("RALLY_DB_PATH", str(Path(__file__).resolve().parent.parent / "rally.db")))
+
+# Per-user data dir: each redeemed invite code gets its own rally_<code>.db here.
+DATA_DIR = Path(_env("RALLY_DATA_DIR", str(Path(__file__).resolve().parent.parent / "data" / "users")))
+
+# Identity used when the beta gate is off (local dev, tests, scripts), and as the
+# fallback for exempt paths hit without a cookie (e.g. /api/health).
+DEV_USER_ID = "local"
 
 # Built frontend (frontend/dist) — served by FastAPI in production so ECS runs one process.
 FRONTEND_DIST = Path(__file__).resolve().parent.parent.parent / "frontend" / "dist"

@@ -10,8 +10,9 @@ from app import qwen
 
 def _seed_pattern(client, statement, dimension="forehand", severity=0.5):
     # patterns are created by consolidation, but for a focused API test we insert directly
-    from app import db
-    conn = db.connect()
+    from app import config, db
+    db.init_db(config.DEV_USER_ID)  # no request has been made yet to trigger lazy init
+    conn = db.connect(config.DEV_USER_ID)
     pid = conn.execute(
         "INSERT INTO patterns (statement, dimension, severity, status) VALUES (?, ?, ?, 'active')",
         (statement, dimension, severity),

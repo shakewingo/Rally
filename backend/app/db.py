@@ -1,41 +1,84 @@
-"""SQLite access. One connection per request via `get_db`; schema applied on startup."""
+"""SQLite access.
 
+Two tiers of database: one global **control DB** (`config.DB_PATH`) holding
+only `invite_codes`, and one **per-user data DB** per redeemed invite code
+(`config.DATA_DIR/rally_<user_id>.db`) holding everything else — sessions,
+patterns, concepts, scores, the consolidation cursor. `user_id` is the invite
+code itself (see `beta.get_current_user_id`, wired into `get_db` by a later
+task); there is no separate `users` table.
+"""
+
+import hashlib
+import re
 import sqlite3
 from pathlib import Path
 
-from . import config
+from fastapi import Depends
+
+from . import beta, config
 from .models import Change
 
 SCHEMA_PATH = Path(__file__).resolve().parent / "schema.sql"
+CONTROL_SCHEMA_PATH = Path(__file__).resolve().parent / "control_schema.sql"
 
 # Pre-enum name for what is now Change.FADING; only legacy rows still carry it.
 _RETIRED_CHANGE_LABEL = "decayed"
 
+_UNSAFE_USER_ID_CHARS = re.compile(r"[^A-Za-z0-9_-]")
 
-def connect() -> sqlite3.Connection:
+
+def user_db_path(user_id: str) -> Path:
+    """Path to `user_id`'s data DB. Characters outside [A-Za-z0-9_-] are
+    replaced with '_' so a user_id can never point outside DATA_DIR, and a
+    short hash of the raw user_id is appended so two different raw strings
+    can never collide onto the same sanitized filename."""
+    slug = _UNSAFE_USER_ID_CHARS.sub("_", user_id)
+    digest = hashlib.sha256(user_id.encode()).hexdigest()[:8]
+    return config.DATA_DIR / f"rally_{slug}_{digest}.db"
+
+
+def connect(user_id: str) -> sqlite3.Connection:
     # check_same_thread=False: FastAPI enters the get_db dependency and runs the
     # endpoint in potentially different threadpool threads. Each connection is
     # still request-scoped and used sequentially, so this is safe.
-    conn = sqlite3.connect(config.DB_PATH, check_same_thread=False)
+    config.DATA_DIR.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(user_db_path(user_id), check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     return conn
 
 
-def init_db() -> None:
-    """Create the schema and backfill columns added to it after first run.
+def connect_control() -> sqlite3.Connection:
+    conn = sqlite3.connect(config.DB_PATH, check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def init_db(user_id: str) -> None:
+    """Create the schema and backfill columns added to it after first run, for
+    `user_id`'s data DB.
 
     `CREATE TABLE IF NOT EXISTS` never alters an existing table, so a DB created
     against an older schema keeps its old shape. After (re)running the schema we
     reconcile each table against the canonical schema and ADD COLUMN any that are
     missing — an idempotent migration that keeps existing data.
     """
-    conn = connect()
+    conn = connect(user_id)
     try:
         schema = SCHEMA_PATH.read_text()
         conn.executescript(schema)
         _add_missing_columns(conn, schema)
         _migrate_data(conn)
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def init_control_db() -> None:
+    """Create the control DB (`invite_codes` only). Idempotent."""
+    conn = connect_control()
+    try:
+        conn.executescript(CONTROL_SCHEMA_PATH.read_text())
         conn.commit()
     finally:
         conn.close()
@@ -93,9 +136,31 @@ def _migrate_data(conn: sqlite3.Connection) -> None:
         conn.execute("INSERT OR IGNORE INTO meta (key, value) VALUES ('severity_migrated', '1')")
 
 
-def get_db():
-    """FastAPI dependency."""
-    conn = connect()
+# Per-process cache of data-DB paths whose schema has already been applied this
+# run, so a normal request doesn't re-scan every table on every call. Keyed by
+# resolved path (not user_id) so it can't go stale across a changed DATA_DIR
+# (e.g. between test runs that each use a fresh tmp_path).
+_initialized_paths: set[Path] = set()
+
+
+def get_db(user_id: str = Depends(beta.get_current_user_id)):
+    """FastAPI dependency: yields a connection to `user_id`'s data DB, creating
+    and migrating its schema on first sight this process."""
+    path = user_db_path(user_id)
+    if path not in _initialized_paths:
+        init_db(user_id)
+        _initialized_paths.add(path)
+    conn = connect(user_id)
+    try:
+        yield conn
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def get_control_db():
+    """FastAPI dependency: yields a connection to the control DB (invite_codes)."""
+    conn = connect_control()
     try:
         yield conn
         conn.commit()

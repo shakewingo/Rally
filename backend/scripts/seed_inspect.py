@@ -25,6 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # make `app` im
 
 from app import db  # noqa: E402
 from app.agent import MemoryAgent  # noqa: E402
+from app import config  # noqa: E402
 
 SEED = Path(__file__).resolve().parent.parent.parent / "data" / "seed_sessions.jsonl"
 
@@ -45,7 +46,7 @@ def wipe(conn) -> None:
     conn.execute("DELETE FROM sqlite_sequence")  # reset AUTOINCREMENT counters
     conn.commit()
     conn.execute("PRAGMA foreign_keys=ON")
-    db.init_db()  # re-seed the six dimension_scores + meta cursors
+    db.init_db(config.DEV_USER_ID)  # re-seed the six dimension_scores + meta cursors
 
 
 def report(agent: MemoryAgent) -> None:
@@ -89,9 +90,9 @@ def main() -> None:
         print("no matching samples in seed_sessions.jsonl")
         return
 
-    db.init_db()
-    conn = db.connect()
-    agent = MemoryAgent(conn)
+    db.init_db(config.DEV_USER_ID)
+    conn = db.connect(config.DEV_USER_ID)
+    agent = MemoryAgent(conn, config.DEV_USER_ID)
     if args.fresh:
         wipe(conn)
         print("DB wiped (--fresh).")

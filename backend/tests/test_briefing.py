@@ -10,9 +10,9 @@ from app.agent import MemoryAgent
 
 @pytest.fixture
 def conn(tmp_path, monkeypatch):
-    monkeypatch.setattr(config, "DB_PATH", tmp_path / "t.db")
-    db.init_db()
-    c = db.connect()
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    db.init_db(config.DEV_USER_ID)
+    c = db.connect(config.DEV_USER_ID)
     yield c
     c.close()
 
