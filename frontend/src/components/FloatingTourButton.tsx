@@ -5,7 +5,7 @@ export default function FloatingTourButton({ onClick }: { onClick: () => void })
       onClick={onClick}
       aria-label="Start product tour"
       className="floating-btn"
-      style={{ bottom: '5rem', right: '1.5rem', width: 40, height: 40, justifyContent: 'center', padding: 0, background: 'var(--blue)', color: '#fff', fontWeight: 700, border: 'none' }}
+      style={{ bottom: 'calc(5rem + env(safe-area-inset-bottom))', right: '1.5rem', width: 40, height: 40, justifyContent: 'center', padding: 0, background: 'var(--blue)', color: '#fff', fontWeight: 700, border: 'none' }}
     >
       ?
     </button>
