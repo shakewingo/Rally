@@ -4,28 +4,16 @@ Two tiers of database: one global **control DB** (`config.DB_PATH`) holding
 only `invite_codes`, and one **per-user data DB** per redeemed invite code
 (`config.DATA_DIR/rally_<user_id>.db`) holding everything else — sessions,
 patterns, concepts, scores, the consolidation cursor. `user_id` is the invite
-code itself (see `beta.get_current_user_id`); there is no separate `users`
-table.
+code itself (see `beta.get_current_user_id`, wired into `get_db` by a later
+task); there is no separate `users` table.
 """
 
 import re
 import sqlite3
 from pathlib import Path
 
-from fastapi import Depends
-
 from . import config
 from .models import Change
-
-# Import beta carefully to handle Tasks 2-4 dependency
-try:
-    from . import beta
-    _CURRENT_USER_ID_DEP = beta.get_current_user_id
-except (ImportError, AttributeError):
-    # beta.get_current_user_id doesn't exist yet (will be added in Task 2)
-    from . import beta
-    def _CURRENT_USER_ID_DEP():
-        return beta.get_current_user_id
 
 SCHEMA_PATH = Path(__file__).resolve().parent / "schema.sql"
 CONTROL_SCHEMA_PATH = Path(__file__).resolve().parent / "control_schema.sql"
@@ -149,9 +137,17 @@ def _migrate_data(conn: sqlite3.Connection) -> None:
 _initialized_paths: set[Path] = set()
 
 
-def get_db(user_id: str = Depends(_CURRENT_USER_ID_DEP)):
-    """FastAPI dependency: yields a connection to `user_id`'s data DB, creating
-    and migrating its schema on first sight this process."""
+def get_db(user_id: str = config.DEV_USER_ID):
+    """Yields a connection to `user_id`'s data DB, creating and migrating its
+    schema on first sight this process.
+
+    The default here is a plain constant, not yet a live FastAPI dependency:
+    `beta.get_current_user_id` (added in a later task) doesn't exist when this
+    module is first written, and a `Depends(...)` default is evaluated at
+    `def` time, so wiring it here would break on import. main.py's task swaps
+    this default for `Depends(beta.get_current_user_id)` once that function
+    exists, so the per-request cookie resolves the real user_id.
+    """
     path = user_db_path(user_id)
     if path not in _initialized_paths:
         init_db(user_id)
