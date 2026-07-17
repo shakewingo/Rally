@@ -51,7 +51,12 @@ def get_current_user_id(request: Request) -> str:
 
 
 def validate_code(conn: sqlite3.Connection, code: str) -> bool:
-    """Atomically consume one use of `code`; return True on success, False if unknown/exhausted.
+    """Consume a code's first claim (gated by max_uses), or confirm an
+    already-claimed code for repeat login on another device.
+
+    An invite code is a one-time claim gate, then a permanent password for
+    that identity — re-entering an already-claimed code must keep working
+    (multi-device access), not fail as "exhausted" after its first use.
 
     Always rejects `config.DEV_USER_ID` even if a row with that exact code
     exists — that identity is reserved for local dev/test/health-check
@@ -63,7 +68,12 @@ def validate_code(conn: sqlite3.Connection, code: str) -> bool:
         "UPDATE invite_codes SET used = used + 1 WHERE code = ? AND used < max_uses",
         (code,),
     )
-    return cur.rowcount > 0
+    if cur.rowcount > 0:
+        return True
+    row = conn.execute(
+        "SELECT 1 FROM invite_codes WHERE code = ? AND used > 0", (code,)
+    ).fetchone()
+    return row is not None
 
 
 # Paths reachable without a valid beta cookie: the health check and invite

@@ -38,15 +38,28 @@ def test_verify_rejects_tampered_token(monkeypatch):
     assert beta.verify_token(None) is False
 
 
-def test_validate_code_consumes_a_use(conn):
+def test_validate_code_claims_once_then_allows_repeat_login(conn):
+    """First validation claims the code (gated by max_uses); later validations
+    of the SAME code must also succeed — once claimed, a code is a permanent
+    password for that identity (multi-device login), not a redemption budget
+    that runs out after one use."""
     _add_code(conn, "C", max_uses=1, used=0)
-    assert beta.validate_code(conn, "C") is True
-    assert beta.validate_code(conn, "C") is False   # now exhausted
+    assert beta.validate_code(conn, "C") is True     # first claim
+    assert conn.execute("SELECT used FROM invite_codes WHERE code='C'").fetchone()["used"] == 1
+    assert beta.validate_code(conn, "C") is True      # repeat login, e.g. a second device
+    assert beta.validate_code(conn, "C") is True      # and again
     assert conn.execute("SELECT used FROM invite_codes WHERE code='C'").fetchone()["used"] == 1
 
 
 def test_validate_code_unknown_is_false(conn):
     assert beta.validate_code(conn, "NOPE") is False
+
+
+def test_validate_code_never_claimed_cannot_use_repeat_login_fallback(conn):
+    """A code that was never successfully claimed (used=0) must not be let in
+    by the repeat-login fallback, even though its row exists."""
+    _add_code(conn, "D", max_uses=0, used=0)  # inserted un-claimable
+    assert beta.validate_code(conn, "D") is False
 
 
 def test_validate_code_rejects_dev_user_id_even_if_present(conn, monkeypatch):
