@@ -8,7 +8,7 @@ from app import config, db, main
 
 @pytest.fixture
 def client(tmp_path, monkeypatch):
-    monkeypatch.setattr(config, "DB_PATH", tmp_path / "test.db")
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
     with TestClient(main.app) as c:
         yield c
 

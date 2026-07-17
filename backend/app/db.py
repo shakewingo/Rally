@@ -12,7 +12,9 @@ import re
 import sqlite3
 from pathlib import Path
 
-from . import config
+from fastapi import Depends
+
+from . import beta, config
 from .models import Change
 
 SCHEMA_PATH = Path(__file__).resolve().parent / "schema.sql"
@@ -137,17 +139,9 @@ def _migrate_data(conn: sqlite3.Connection) -> None:
 _initialized_paths: set[Path] = set()
 
 
-def get_db(user_id: str = config.DEV_USER_ID):
-    """Yields a connection to `user_id`'s data DB, creating and migrating its
-    schema on first sight this process.
-
-    The default here is a plain constant, not yet a live FastAPI dependency:
-    `beta.get_current_user_id` (added in a later task) doesn't exist when this
-    module is first written, and a `Depends(...)` default is evaluated at
-    `def` time, so wiring it here would break on import. main.py's task swaps
-    this default for `Depends(beta.get_current_user_id)` once that function
-    exists, so the per-request cookie resolves the real user_id.
-    """
+def get_db(user_id: str = Depends(beta.get_current_user_id)):
+    """FastAPI dependency: yields a connection to `user_id`'s data DB, creating
+    and migrating its schema on first sight this process."""
     path = user_db_path(user_id)
     if path not in _initialized_paths:
         init_db(user_id)

@@ -28,7 +28,7 @@ async def lifespan(app: FastAPI):
         handlers=[logging.StreamHandler()],
         force=True,  # override any uvicorn-configured handlers
     )
-    db.init_db()
+    db.init_control_db()  # per-user data DBs are created lazily by db.get_db
     yield
 
 
@@ -43,9 +43,12 @@ async def _budget_exceeded_handler(request: Request, exc: qwen.BudgetExceededErr
     )
 
 
-def get_agent(conn: sqlite3.Connection = Depends(db.get_db)) -> MemoryAgent:
-    """Request-scoped MemoryAgent bound to the per-request connection."""
-    return MemoryAgent(conn)
+def get_agent(
+    conn: sqlite3.Connection = Depends(db.get_db),
+    user_id: str = Depends(beta.get_current_user_id),
+) -> MemoryAgent:
+    """Request-scoped MemoryAgent bound to the per-request, per-user connection."""
+    return MemoryAgent(conn, user_id)
 
 
 @app.get("/api/health")
@@ -86,7 +89,7 @@ class InviteIn(BaseModel):
 
 
 @app.post("/api/invite/validate")
-def validate_invite(body: InviteIn, response: Response, conn: sqlite3.Connection = Depends(db.get_db)):
+def validate_invite(body: InviteIn, response: Response, conn: sqlite3.Connection = Depends(db.get_control_db)):
     """Validate an invite code; on success set a signed beta cookie."""
     if not beta.validate_code(conn, body.code.strip()):
         raise HTTPException(status_code=403, detail="Invalid or exhausted invite code")

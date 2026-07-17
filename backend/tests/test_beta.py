@@ -125,3 +125,27 @@ def test_admin_usage_shape(gated_client):
     gated_client.post("/api/invite/validate", json={"code": "GOOD"})
     body = gated_client.get("/api/admin/usage").json()
     assert set(body) == {"used", "budget", "date"}
+
+
+def test_two_invite_codes_get_isolated_data(gated_client, monkeypatch):
+    from app import config
+
+    conn = db.connect_control()
+    conn.execute("INSERT INTO invite_codes (code, max_uses, used) VALUES ('OTHER', 1, 0)")
+    conn.commit()
+    conn.close()
+
+    # Log in as GOOD, create a session.
+    gated_client.post("/api/invite/validate", json={"code": "GOOD"})
+    r = gated_client.post("/api/sessions", json={"note": "GOOD's private note"})
+    assert r.status_code == 201
+    assert len(gated_client.get("/api/sessions").json()) == 1
+
+    # Log in as OTHER (a fresh client without GOOD's cookie) — must see nothing.
+    other_client = TestClient(main.app, cookies={})
+    r = other_client.post("/api/invite/validate", json={"code": "OTHER"})
+    assert r.status_code == 200
+    assert other_client.get("/api/sessions").json() == []
+
+    # GOOD's data is still there and still only visible to GOOD.
+    assert len(gated_client.get("/api/sessions").json()) == 1
