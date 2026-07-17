@@ -140,9 +140,10 @@ def test_different_note_is_not_flagged(client, fake_qwen_ok):
 
 
 def test_week_streak_counts_consecutive_weeks(client):
-    from app import db
+    from app import config, db
 
-    conn = db.connect()
+    db.init_db(config.DEV_USER_ID)  # no request has been made yet to trigger lazy init
+    conn = db.connect(config.DEV_USER_ID)
     for d in ["2026-07-01", "2026-06-24", "2026-06-17"]:  # three consecutive weeks (7 days apart)
         conn.execute("INSERT INTO sessions (raw_note, played_at, status) VALUES ('n', ?, 'ingested')", (d,))
     conn.commit()
@@ -155,9 +156,10 @@ def test_week_streak_counts_consecutive_weeks(client):
 
 
 def test_week_streak_zero_when_empty(client):
-    from app import db
+    from app import config, db
 
-    conn = db.connect()
+    db.init_db(config.DEV_USER_ID)  # no request has been made yet to trigger lazy init
+    conn = db.connect(config.DEV_USER_ID)
     assert EpisodicStore(conn).week_streak() == 0
     conn.close()
 

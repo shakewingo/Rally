@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from app import db, qwen
+from app import config, db, qwen
 
 
 def _fake_chat_obs(prompt, *, system=None, model=None, thinking=False):
@@ -115,7 +115,8 @@ def test_journal_session_without_consolidation_is_null(client, monkeypatch):
 
 
 def test_patterns_include_faded_flag(client):
-    conn = db.connect()
+    db.init_db(config.DEV_USER_ID)  # no request has been made yet to trigger lazy init
+    conn = db.connect(config.DEV_USER_ID)
     conn.execute("INSERT INTO patterns (statement,dimension,severity,status) VALUES ('old','serve',0.1,'faded')")
     conn.commit()
     conn.close()
