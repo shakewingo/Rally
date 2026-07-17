@@ -67,9 +67,9 @@ class MemoryAgent:
     read queries (patterns, concepts, frameworks, scores, focus, briefing).
     """
 
-    def __init__(self, conn: sqlite3.Connection):
+    def __init__(self, conn: sqlite3.Connection, user_id: str = config.DEV_USER_ID):
         self.conn = conn
-        self.episodes = EpisodicStore(conn)
+        self.episodes = EpisodicStore(conn, user_id)
         self.consolidator = Consolidator(conn)
 
     # ── Briefing ────────────────────────────────────────────────────────────

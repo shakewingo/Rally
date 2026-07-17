@@ -16,7 +16,7 @@ import logging
 import sqlite3
 import threading
 
-from . import config, ingest
+from . import config, db, ingest
 from .models import Observation
 
 logger = logging.getLogger(__name__)
@@ -30,8 +30,9 @@ def _normalize(text: str) -> str:
 class EpisodicStore:
     """Session/observation writes and journal reads over one request-scoped connection."""
 
-    def __init__(self, conn: sqlite3.Connection):
+    def __init__(self, conn: sqlite3.Connection, user_id: str = config.DEV_USER_ID):
         self.conn = conn
+        self.user_id = user_id
 
     # ── writes ────────────────────────────────────────────────────────────────
     def log_session(self, note: str, played_at: str | None) -> int:
@@ -61,7 +62,7 @@ class EpisodicStore:
         # thread's observation insert fails the FK and its status update matches no row,
         # stranding the session at 'pending' (only masked in prod by the ~30s VL latency).
         self.conn.commit()
-        db_path = str(config.DB_PATH)
+        db_path = str(db.user_db_path(self.user_id))
         threading.Thread(
             target=self._extract_in_background,
             args=(session_id, video_url, db_path),
