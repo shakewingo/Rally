@@ -1,4 +1,5 @@
-"""Beta invite gate: token sign/verify, code validation, the require_beta dependency."""
+"""Beta invite gate: token sign/verify, code validation, the require_beta
+dependency, and get_current_user_id identity resolution."""
 
 import pytest
 from fastapi.testclient import TestClient
@@ -8,9 +9,10 @@ from app import beta, config, db, main
 
 @pytest.fixture
 def conn(tmp_path, monkeypatch):
+    """Control DB connection — invite_codes lives here, not in a per-user DB."""
     monkeypatch.setattr(config, "DB_PATH", tmp_path / "t.db")
-    db.init_db()
-    c = db.connect()
+    db.init_control_db()
+    c = db.connect_control()
     yield c
     c.close()
 
@@ -47,14 +49,48 @@ def test_validate_code_unknown_is_false(conn):
     assert beta.validate_code(conn, "NOPE") is False
 
 
+class _FakeRequest:
+    """Minimal stand-in for fastapi.Request — get_current_user_id only reads .cookies."""
+
+    def __init__(self, cookies: dict):
+        self.cookies = cookies
+
+
+def test_get_current_user_id_returns_dev_id_when_gate_disabled(monkeypatch):
+    monkeypatch.setattr(config, "BETA_GATE_ENABLED", False)
+    assert beta.get_current_user_id(_FakeRequest({})) == config.DEV_USER_ID
+
+
+def test_get_current_user_id_returns_code_from_valid_cookie(monkeypatch):
+    monkeypatch.setattr(config, "BETA_GATE_ENABLED", True)
+    monkeypatch.setattr(config, "INVITE_TOKEN_SECRET", "s3cr3t")
+    token = beta.sign_token("RALLY-BETA-TEST")
+    req = _FakeRequest({beta.COOKIE_NAME: token})
+    assert beta.get_current_user_id(req) == "RALLY-BETA-TEST"
+
+
+def test_get_current_user_id_falls_back_when_cookie_missing(monkeypatch):
+    monkeypatch.setattr(config, "BETA_GATE_ENABLED", True)
+    assert beta.get_current_user_id(_FakeRequest({})) == config.DEV_USER_ID
+
+
+def test_get_current_user_id_falls_back_when_cookie_tampered(monkeypatch):
+    monkeypatch.setattr(config, "BETA_GATE_ENABLED", True)
+    monkeypatch.setattr(config, "INVITE_TOKEN_SECRET", "s3cr3t")
+    token = beta.sign_token("RALLY-BETA-TEST") + "x"
+    req = _FakeRequest({beta.COOKIE_NAME: token})
+    assert beta.get_current_user_id(req) == config.DEV_USER_ID
+
+
 @pytest.fixture
 def gated_client(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "DB_PATH", tmp_path / "test.db")
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "users")
     monkeypatch.setattr(config, "BETA_GATE_ENABLED", True)
     monkeypatch.setattr(config, "INVITE_TOKEN_SECRET", "s3cr3t")
     with TestClient(main.app) as c:
-        c.app.state  # touch to ensure lifespan ran (db init)
-        conn = db.connect()
+        c.app.state  # touch to ensure lifespan ran (control db init)
+        conn = db.connect_control()
         conn.execute("INSERT INTO invite_codes (code, max_uses, used) VALUES ('GOOD', 1, 0)")
         conn.commit()
         conn.close()
