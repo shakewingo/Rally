@@ -238,7 +238,7 @@ def _is_video_snapshot(sessions: list[dict]) -> bool:
 
 def _wipe_db(conn) -> None:
     """Clear and re-initialize the DB."""
-    from app import db as dbm
+    from app import config, db as dbm
     conn.execute("PRAGMA foreign_keys=OFF")
     for (t,) in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall():
         conn.execute(f"DELETE FROM {t}")
@@ -248,7 +248,7 @@ def _wipe_db(conn) -> None:
         pass  # no AUTOINCREMENT columns → sqlite_sequence doesn't exist
     conn.commit()
     conn.execute("PRAGMA foreign_keys=ON")
-    dbm.init_db()
+    dbm.init_db(config.DEV_USER_ID)
 
 
 def _attempt_id(args) -> str:
@@ -266,10 +266,10 @@ def _attempt_id(args) -> str:
 
 def cmd_inspect(args):
     """Run the full pipeline and snapshot every intermediate result."""
+    from app import qwen, config
     from app import db as dbm
     from app.agent import MemoryAgent
     from app.ingest import parse_observations, extract_video
-    from app import qwen, config
     from app.models import STROKES, FRAMEWORKS
     from app.consolidate import Consolidator
 
@@ -290,9 +290,9 @@ def cmd_inspect(args):
     if not rows:
         raise SystemExit("no matching sessions found")
 
-    dbm.init_db()
-    conn = dbm.connect()
-    agent = MemoryAgent(conn)
+    dbm.init_db(config.DEV_USER_ID)
+    conn = dbm.connect(config.DEV_USER_ID)
+    agent = MemoryAgent(conn, config.DEV_USER_ID)
     aid = _attempt_id(args)
 
     if args.fresh:
