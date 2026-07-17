@@ -99,6 +99,14 @@ def test_user_db_path_sanitizes_unsafe_characters(tmp_path, monkeypatch):
     assert "/" not in path.name
 
 
+def test_user_db_path_avoids_collisions_after_sanitization(tmp_path, monkeypatch):
+    """Two different raw user_ids that sanitize to the same slug must still
+    resolve to different files — otherwise two invite codes could share a DB."""
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    assert db.user_db_path("RALLY.BETA") != db.user_db_path("RALLY_BETA")
+    assert db.user_db_path("A/B") != db.user_db_path("A B")
+
+
 def test_control_db_holds_only_invite_codes(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "DB_PATH", tmp_path / "control.db")
     db.init_control_db()

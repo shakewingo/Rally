@@ -51,7 +51,14 @@ def get_current_user_id(request: Request) -> str:
 
 
 def validate_code(conn: sqlite3.Connection, code: str) -> bool:
-    """Atomically consume one use of `code`; return True on success, False if unknown/exhausted."""
+    """Atomically consume one use of `code`; return True on success, False if unknown/exhausted.
+
+    Always rejects `config.DEV_USER_ID` even if a row with that exact code
+    exists — that identity is reserved for local dev/test/health-check
+    fallback and must never be redeemable as a real invite code.
+    """
+    if code == config.DEV_USER_ID:
+        return False
     cur = conn.execute(
         "UPDATE invite_codes SET used = used + 1 WHERE code = ? AND used < max_uses",
         (code,),

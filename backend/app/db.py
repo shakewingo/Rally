@@ -8,6 +8,7 @@ code itself (see `beta.get_current_user_id`, wired into `get_db` by a later
 task); there is no separate `users` table.
 """
 
+import hashlib
 import re
 import sqlite3
 from pathlib import Path
@@ -28,9 +29,12 @@ _UNSAFE_USER_ID_CHARS = re.compile(r"[^A-Za-z0-9_-]")
 
 def user_db_path(user_id: str) -> Path:
     """Path to `user_id`'s data DB. Characters outside [A-Za-z0-9_-] are
-    replaced with '_' so a user_id can never point outside DATA_DIR."""
+    replaced with '_' so a user_id can never point outside DATA_DIR, and a
+    short hash of the raw user_id is appended so two different raw strings
+    can never collide onto the same sanitized filename."""
     slug = _UNSAFE_USER_ID_CHARS.sub("_", user_id)
-    return config.DATA_DIR / f"rally_{slug}.db"
+    digest = hashlib.sha256(user_id.encode()).hexdigest()[:8]
+    return config.DATA_DIR / f"rally_{slug}_{digest}.db"
 
 
 def connect(user_id: str) -> sqlite3.Connection:

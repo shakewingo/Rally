@@ -49,6 +49,14 @@ def test_validate_code_unknown_is_false(conn):
     assert beta.validate_code(conn, "NOPE") is False
 
 
+def test_validate_code_rejects_dev_user_id_even_if_present(conn, monkeypatch):
+    """Even if a row with code=DEV_USER_ID exists (e.g. inserted by mistake),
+    it must never validate — that identity is reserved."""
+    monkeypatch.setattr(config, "DEV_USER_ID", "local")
+    _add_code(conn, "local", max_uses=1, used=0)
+    assert beta.validate_code(conn, "local") is False
+
+
 class _FakeRequest:
     """Minimal stand-in for fastapi.Request — get_current_user_id only reads .cookies."""
 
