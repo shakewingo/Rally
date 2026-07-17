@@ -451,7 +451,6 @@ export default function App() {
                   <input
                     type="file"
                     accept="video/*"
-                    capture="environment"
                     onChange={async (e) => {
                       const f = e.target.files?.[0] ?? null
                       setClipError(null)
