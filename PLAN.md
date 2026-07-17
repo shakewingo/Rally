@@ -503,3 +503,18 @@ $7,000 cash + $3,000 credits (+ top-10 honorable mentions $500/$500, top-10 blog
 1. Improve video clips observation quality、
    - problem: omni-plus too aggresive, qwen3-vl-235b too conservative, qwen3-vl-plus quality is the worst. omni-plus still shows inaccuracy (基本的正反手还会弄错，比如demo_2的6-8 sec) and unstable even w tempature=0.1\
    ~~- "neutral" type becomes new patten is not what we want - Solution: filter out neutral before propose_ops~~
+2. PWA mobile support shipped (2026-07-17) — manifest, service worker, icon set, iOS home-screen
+   meta tags, safe-area fix for floating buttons; verified via `npm run build`/`preview` + a
+   Cloudflare quick tunnel (real HTTPS URL): Lighthouse PWA/installability passed, and a real
+   iOS Safari "Add to Home Screen" install was confirmed working end-to-end. Details:
+   `docs/superpowers/plans/2026-07-17-pwa-mobile.md`.
+   - **Left before this works on the live prod URL:** `deploy/deploy.sh` currently serves the
+     ECS instance over **plain HTTP on port 80 to a raw IP** (`http://8.149.134.170`, no domain,
+     no TLS). Service workers — and therefore PWA installability — require a secure context
+     (HTTPS), which browsers only waive for `localhost`. So the manifest/service worker/install
+     flow all work today only via `localhost` or a tunnel; none of it will install on the actual
+     deployed URL until prod has HTTPS. Needs: a domain (any registrar) pointed at the ECS box,
+     plus either (a) Let's Encrypt/Caddy on the instance, or (b) a **named** Cloudflare Tunnel
+     (`cloudflared tunnel create` + `tunnel route dns`) run as a systemd service alongside
+     `rally.service` — the tunnel option also means port 80 no longer needs to stay open in the
+     security group.

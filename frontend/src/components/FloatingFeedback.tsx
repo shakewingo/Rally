@@ -11,7 +11,7 @@ export default function FloatingFeedback() {
       target="_blank"
       rel="noopener noreferrer"
       className="floating-btn chip"
-      style={{ bottom: '1.5rem', right: '1.5rem', background: 'var(--card)', border: '1px solid var(--line)', color: 'var(--ink)' }}
+      style={{ bottom: 'calc(1.5rem + env(safe-area-inset-bottom))', right: '1.5rem', background: 'var(--card)', border: '1px solid var(--line)', color: 'var(--ink)' }}
     >
       💬 {t('Feedback')}
     </a>
